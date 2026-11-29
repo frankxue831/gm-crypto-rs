@@ -774,7 +774,7 @@ rejected, the same as PRs distinguishing failure modes.
 
 The failure-mode invariant above is enforced not only by the type system and
 KAT/interop tests over curated inputs, but by **coverage-guided fuzzing over
-adversarial inputs**. The suite currently stands at **35 targets — see
+adversarial inputs**. The suite currently stands at **36 targets — see
 "Post-1.0 growth" below for the current census, which is authoritative.**
 
 The rest of this section is the *historical* v0.14 record. v0.14 introduced a
@@ -822,7 +822,7 @@ also gained a non-gating **`cargo fuzz coverage`** job that renders per-target
 an artifact (the report is the deliverable, not a coverage-% gate). v0.20 is an
 infra-assurance cycle — no published-crate change; workspace stays `0.16.0`.
 
-**Post-1.0 growth (current census: 35 targets).** The post-1.0 hardening cycle
+**Post-1.0 growth (current census: 36 targets).** The post-1.0 hardening cycle
 (PRs #98/#99) added seven more: primitive one-shot-vs-streaming differentials
 `fuzz_sm3` / `fuzz_hmac_sm3`, the raw-pointer C-ABI surface `fuzz_c_abi`
 (happy-path / NULL-rejection / undersized-buffer op families over the
@@ -866,6 +866,12 @@ valid-and-invalid tag lengths) and `fuzz_sm4_ccm_streaming_encrypt` (the
 length-committed encryptor against `mode_ccm::encrypt` plus round-trip, with
 a declared-length mode byte so the over-feed and under-feed arms actually
 fire; census 33 → **35**).
+
+**v1.20** added `fuzz_pkcs10_csr` (PKCS#10 SM2 CSR strict-DER and PEM decode,
+self-signature verification, accessor exercise, and exact DER/PEM round-trip
+preservation over adversarial bytes; seeded with a GmSSL 3.2.0 DER/PEM CSR and
+a Rust CSR carrying `extensionRequest` `KeyUsage` + `SubjectAltName`; census
+35 → **36**).
 
 **Every target must also have a committed `fuzz/seeds/<target>/` directory,
 and CI now preflights this (#117).** libFuzzer treats a *nonexistent* corpus

@@ -147,6 +147,9 @@ the signal is the per-target trend, not an absolute number.
 | `fuzz_sm4_xts_sectors` | `mode_xts::{encrypt,decrypt}_sectors` — DIFFERENTIAL vs the looped single-shot, + buf-untouched-on-`None` |
 | `fuzz_sm4_gcm_tag_len_roundtrip` | `mode_gcm::{encrypt,decrypt}_with_tag_len` — truncated-tag round-trip over all 7 permitted lengths |
 | `fuzz_sm4_aead_traits` | `Sm4Gcm` / `Sm4Ccm` (`aead` 0.6) — DIFFERENTIAL vs inherent `mode_gcm` / `mode_ccm`, both ciphers per input |
+| `fuzz_sm4_ccm_streaming_decrypt` | `Sm4CcmDecryptor` — DIFFERENTIAL vs `mode_ccm::decrypt(ct‖tag, tag_len)` across arbitrary chunking |
+| `fuzz_sm4_ccm_streaming_encrypt` | `Sm4CcmEncryptor` — DIFFERENTIAL vs `mode_ccm::encrypt` + over-feed / under-feed arms |
+| `fuzz_pkcs10_csr` | `x509::csr::CertificationRequest::{from_der,from_pem}` + `verify_signature(_with_id)` + DER/PEM round-trip |
 
 (v0.14 W3 added the SM4 single-shot decrypts: `fuzz_sm4_cbc_decrypt` /
 `_gcm_decrypt` / `_ccm_decrypt` / `_xts_decrypt` — negative-input, see
@@ -182,7 +185,10 @@ decoders, whose validation prologues are duplicated. v1.10 also added
 `fuzz_sm4_aead_traits`, which asserts the new `aead` 0.6 trait path is
 byte-identical to the inherent `mode_gcm` / `mode_ccm` path — that thinness is
 the argument behind v1.11 adding no dudect target, so a divergence there would
-invalidate an assurance claim rather than merely be a wrapper bug. **35 targets
+invalidate an assurance claim rather than merely be a wrapper bug. **v1.12**
+added `fuzz_sm4_ccm_streaming_{decrypt,encrypt}`, and **v1.20** added
+`fuzz_pkcs10_csr` (PKCS#10 SM2 CSR strict-DER/PEM decode, self-signature
+verify, and exact round-trip). **36 targets
 total** — the census must
 equal both `fuzz/Cargo.toml`'s `[[bin]]` entries and the `FUZZ_TARGETS`
 list in `.github/workflows/fuzz-nightly.yml`; a target absent from that
