@@ -167,7 +167,7 @@ DUDECT_SAMPLES=10000 cargo bench --bench timing_leaks --features sm2-key-exchang
 
 # gmssl interop
 GMCRYPTO_GMSSL=1 cargo test --test interop_gmssl
-GMCRYPTO_GMSSL=1 cargo test --test interop_gmssl --features sm4-aead
+GMCRYPTO_GMSSL=1 cargo test --test interop_gmssl --features sm4-aead,x509
 
 # Fuzz (own workspace, nightly; see .claude/rules/fuzz.md for run syntax)
 cargo +nightly fuzz build

@@ -36,7 +36,7 @@ silently unwire that leg). Each opt-in feature gets its own clippy pass.
 
 ## CI
 
-- Five `ci.yml` jobs on `macos-14`; `simd-x86` on `ubuntu-latest`;
+- Five `ci.yml` jobs on `macos-15`; `simd-x86` on `ubuntu-latest`;
   `simd-x86-sde` (Intel SDE, hash-pinned; GFNI path asserted) on `ubuntu-24.04`;
   `interop-gmssl` on `ubuntu-24.04`. Dudect stays on `ubuntu-24.04`
   (`.claude/rules/dudect.md`).
@@ -48,8 +48,7 @@ silently unwire that leg). Each opt-in feature gets its own clippy pass.
 - The cargo-doc job is `RUSTDOCFLAGS="-D warnings -A rustdoc::private_intra_doc_links"`
   with an explicit feature list. **Never** add `--cfg docsrs` to that stable
   job (`#![feature(doc_cfg)]` would fail to compile). Plain `-D warnings` +
-  `--all-features` locally reports ~12 pre-existing private-link errors and is
-  a false red.
+  `--all-features` locally is clean as of `#269`.
 - `ci.yml` states the `c_smoke` test count in a comment; update it when the
   count moves. Fuzz workflow lists: `.claude/rules/fuzz.md`.
 

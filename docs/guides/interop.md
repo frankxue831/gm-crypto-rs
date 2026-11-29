@@ -4,7 +4,7 @@
 
 CI runs [`crates/gmcrypto-core/tests/interop_gmssl.rs`](../../crates/gmcrypto-core/tests/interop_gmssl.rs) against a pinned from-source build of **GmSSL v3.2.0** (a required status check on `main`: any cryptographic mismatch blocks merging; infrastructure failures only skip).
 
-### What the 13 tests cover
+### What the 15 tests cover
 
 | Surface | Direction | Check |
 |---|---|---|
@@ -14,15 +14,16 @@ CI runs [`crates/gmcrypto-core/tests/interop_gmssl.rs`](../../crates/gmcrypto-co
 | SM4-CBC / SM4-CTR | `gmcrypto-core` ↔ GmSSL | Cross-decrypt ciphertexts (PKCS#7 padding for CBC) |
 | SM4-GCM (`--features sm4-aead`) | `gmcrypto-core` ↔ GmSSL | Cross-decrypt authenticated ciphertexts + tags |
 | HMAC-SM3, PBKDF2-HMAC-SM3 | `gmcrypto-core` vs GmSSL | Byte-for-byte equal digests / derived keys |
+| PKCS#10 SM2 CSR (`--features x509`) | `gmcrypto-core` ↔ GmSSL | Bidirectional `gmssl reqgen` → Rust parse/verify and Rust `CsrBuilder` → `gmssl reqparse` + `gmssl reqsign` → Rust `verify_chain` (incl. custom SM2 signer ID via `-req_sm2_id`) |
 
 ### What is *not* in the GmSSL interop suite
 
-SM4-CCM, SM4-XTS, SM2 key exchange, X.509, and TLCP are **not** exercised by `interop_gmssl.rs`. Those surfaces are cross-validated by committed known-answer tests sourced from OpenSSL 3.x EVP, GB/T 32918.5 worked examples, and GmSSL certificate fixtures (see the [KAT sourcing records](../README.md#kat-sourcing)).
+SM4-CCM, SM4-XTS, SM2 key exchange, X.509 certificate chains, and TLCP are **not** exercised by `interop_gmssl.rs`. Those surfaces (plus offline CSR `extensionRequest` vectors) are cross-validated by committed known-answer tests sourced from OpenSSL 3.x/4.1.0, GB/T 32918.5 worked examples, and GmSSL certificate fixtures (see the [KAT sourcing records](../README.md#kat-sourcing)).
 
 ### Running locally
 
 ```bash
-GMCRYPTO_GMSSL=1 cargo test --test interop_gmssl --features sm4-aead
+GMCRYPTO_GMSSL=1 cargo test --test interop_gmssl --features sm4-aead,x509
 ```
 
 ## Common wire-format pitfalls when interoperating
