@@ -19,8 +19,24 @@ only a condensed current-release block — see its `Don't` section.
 
 ## Cycles
 
-**v1.20 — PKCS#10 SM2 CSR and security/FFI hardening (1.20.0 release
-candidate).** `gmcrypto-core` adds `x509::csr` behind the existing `x509`
+**v1.20 — PKCS#10 SM2 CSR and security/FFI hardening; PUBLISHED 2026-11-29 as
+1.20.0.** All three crates shipped from
+[`c5c5655d4b24d4e54abe32d2a991094d4fa9c783`](https://github.com/frankxue831/gm-crypto-rs/commit/c5c5655d4b24d4e54abe32d2a991094d4fa9c783).
+The SSH-signed [`v1.20.0` tag](https://github.com/frankxue831/gm-crypto-rs/tree/v1.20.0)
+points to that commit and verified with ED25519. Each published archive matched
+its crates.io checksum and recorded the same commit in `.cargo_vcs_info.json`.
+The registry records publication in simd → core → c order (UTC):
+
+| Crate | Published 2026-11-29 (UTC) |
+|---|---|
+| [`gmcrypto-simd` 1.20.0](https://crates.io/crates/gmcrypto-simd/1.20.0) | 03:14:14 |
+| [`gmcrypto-core` 1.20.0](https://crates.io/crates/gmcrypto-core/1.20.0) | 03:14:46 |
+| [`gmcrypto-c` 1.20.0](https://crates.io/crates/gmcrypto-c/1.20.0) | 03:16:12 |
+
+The release commit matches gated candidate `ed36e2b` across `crates/` and
+`Cargo.toml`; see the [Gate #1 evidence](v1.20.0-gate1-evidence.md).
+
+`gmcrypto-core` adds `x509::csr` behind the existing `x509`
 feature (`SubjectName`, `CsrBuilder`, `CertificationRequest`, RFC 7468
 `"CERTIFICATE REQUEST"` PEM helpers, optional RFC 2985 `extensionRequest`
 for `KeyUsage` and `SubjectAltName` DNS/IPv4/IPv6, plus additive `KeyUsage`
@@ -33,8 +49,7 @@ zeroization, consume-before-validate in `gmcrypto_{sm3,hmac_sm3}_*`,
 `catch_unwind` across all `gmcrypto_*_free` entry points, and XTS/TLCP
 temporary-buffer zeroization). C ABI exports (`131`), runtime dependencies,
 `unsafe_code = "forbid"` in `gmcrypto-core`, and MSRV 1.87 stay unchanged.
-Gate #1 passed at `ed36e2b` against downstream `4299f98`
-([evidence](v1.20.0-gate1-evidence.md)). See [the v1.20 scope](v1.20-scope.md).
+See [the v1.20 scope](v1.20-scope.md).
 
 **v1.19 — C ABI parity, SM4-CTR and compressed SEC1 public keys; PUBLISHED
 2026-11-24 as 1.19.0.** All three crates shipped from
