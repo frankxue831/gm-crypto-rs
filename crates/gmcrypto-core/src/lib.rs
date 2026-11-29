@@ -70,7 +70,7 @@
 //! | [`kdf`] | PBKDF2-HMAC-SM3 (RFC 8018 §5.2) and HKDF-SM3 (RFC 5869) |
 //! | [`asn1`] | Strict-canonical DER for the two SM2 wire structures: RFC 3279 signatures, GM/T 0009-2012 ciphertexts (superseded by GM/T 0009-2023; cf. GB/T 35276-2017) |
 //! | [`pem`], [`spki`], [`sec1`], [`pkcs8`] | RFC 7468 PEM, RFC 5280 `SubjectPublicKeyInfo`, RFC 5915 `ECPrivateKey`, RFC 5958 `OneAsymmetricKey` with PBES2 encryption |
-//! | `x509` | With `x509`: X.509-with-SM2 leaf parse and signature verify, linear chain verify. **No trust decisions** beyond structure |
+//! | `x509` | With `x509`: X.509-with-SM2 leaf parse and signature verify, linear chain verify, and PKCS#10 SM2 CSR build/parse/verify (`x509::csr`, RFC 2986). **No trust decisions** beyond structure |
 //! | `tlcp` | With `tlcp`: TLCP (GB/T 38636-2020) key schedule, record protection, and — with `x509` — `[sign, enc]` pair verification. **Not a protocol implementation** |
 //!
 //! # Crate features
@@ -94,10 +94,12 @@
 //!   released only after the peer's confirmation tag verifies. The
 //!   standard-permitted no-confirmation completers are also provided for
 //!   protocols — TLCP among them — that carry confirmation themselves.
-//! - `x509` — X.509-with-SM2 certificate parse and signature verify (GM/T
-//!   0015-2012 profile, superseded by GM/T 0015-2023), strict DER, v3 only.
-//!   Public inputs only, so no constant-time obligation arises. Structural
-//!   trust only — see the module docs.
+//! - `x509` — X.509-with-SM2 certificate parse, signature verify, and linear
+//!   chain verify (GM/T 0015-2012 profile, superseded by GM/T 0015-2023;
+//!   strict DER, v3 only), plus PKCS#10 SM2 Certificate Signing Requests
+//!   (`x509::csr`, RFC 2986). Certificate/CSR parsing and verification take
+//!   public inputs only; CSR signing delegates directly to `sm2::sign_with_id`.
+//!   Structural trust only — see the module docs.
 //! - `tlcp` — the TLCP (GB/T 38636-2020) crypto toolkit: `P_SM3` key
 //!   schedule, SM4-CBC and SM4-GCM record protection with a Lucky13-hardened
 //!   CBC deprotect, and with `x509` the `[sign, enc]` double-certificate pair

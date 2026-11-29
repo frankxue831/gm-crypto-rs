@@ -70,7 +70,7 @@ suite. It is skipped unless `GMCRYPTO_GMSSL=1` is set — and it *passes* while
 skipping, so an unset variable looks identical to a green run:
 
 ```bash
-GMCRYPTO_GMSSL=1 cargo test --test interop_gmssl --features sm4-aead   # 13 tests
+GMCRYPTO_GMSSL=1 cargo test --test interop_gmssl --features sm4-aead,x509   # 15 tests
 ```
 
 This needs **GmSSL v3.2.0** on your `PATH` (`brew install gmssl` currently

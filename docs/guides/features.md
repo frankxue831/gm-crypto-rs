@@ -16,7 +16,7 @@ Everything else is additive and opt-in.
 | `sm4-aead` | SM4-GCM, SM4-CCM (single-shot + incremental GCM + length-committed streaming CCM) | `gmcrypto-simd` (GHASH) | Authenticated symmetric encryption (recommended default for new designs) |
 | `sm4-xts` | SM4-XTS single-shot and multi-sector (`GB/T 17964-2021`) | None | Disk / block-device sector encryption |
 | `sm2-key-exchange` | SM2 key agreement (`GB/T 32918.3-2016`), confirmed and no-confirmation flows | None | Ephemeral key agreement, TLCP ECDHE suites |
-| `x509` | X.509-with-SM2 leaf parse/verify and linear structural chain check (`GM/T 0015`) | None | Parsing SM2 certificates and checking signatures/chains |
+| `x509` | X.509-with-SM2 leaf parse/verify, linear structural chain check (`GM/T 0015`), and PKCS#10 SM2 CSR build/parse/verify (`x509::csr`, `RFC 2986`) | None | Parsing SM2 certificates, checking chains, and generating/verifying CSRs |
 | `tlcp` | TLCP (`GB/T 38636-2020`) key schedule and CBC record protection (+ GCM with `sm4-aead`; `[sign, enc]` pair check with `x509`) | None | Building blocks for a TLCP engine |
 | `sm4-bitsliced` | Table-less gate-only SM4 S-box (single-block) | None | Faster constant-time-designed SM4 without SIMD |
 | `sm4-bitsliced-simd` | Packed AVX2 / NEON bitsliced SM4 S-box (+ GFNI on supported `x86_64` with rustc ≥ 1.89) | `gmcrypto-simd` | Highest SM4 throughput on x86_64 / aarch64 |

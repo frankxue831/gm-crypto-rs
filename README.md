@@ -351,8 +351,8 @@ DUDECT_SAMPLES=10000 cargo bench --bench timing_leaks --features crypto-bigint-s
 **v3.2.0** to enable — this is what Homebrew currently ships):
 
 ```bash
-GMCRYPTO_GMSSL=1 cargo test --test interop_gmssl                    # 11 tests (no SM4-GCM)
-GMCRYPTO_GMSSL=1 cargo test --test interop_gmssl --features sm4-aead  # all 13 tests, as CI runs it
+GMCRYPTO_GMSSL=1 cargo test --test interop_gmssl                         # 11 tests (no SM4-GCM or CSR)
+GMCRYPTO_GMSSL=1 cargo test --test interop_gmssl --features sm4-aead,x509  # all 15 tests, as CI runs it
 ```
 
 The suite **pins its oracle version** and fails with an `ORACLE DRIFT` message
