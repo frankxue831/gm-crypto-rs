@@ -193,6 +193,33 @@ same local day (UTC+8; crates.io records 2026-10-09 23:21–23:36 UTC), from a
 tree whose `crates/` + `Cargo.toml` diff to the gated SHA is empty. No
 threshold, calibration or activation changed.
 
+**v1.15 — hosted-runner dudect calibration; assurance cycle, NON-PUBLISHING,
+closed 2026-11-29 as `insufficient evidence`.** No crate change, no version
+bump, no CHANGELOG entry, no gate change. Spec in [v1.15-scope.md](v1.15-scope.md),
+numerical protocol in [v1.15-protocol.md](v1.15-protocol.md), readiness and
+study-isolation amendment in [v1.15-calibration-freeze.md](v1.15-calibration-freeze.md),
+and final replay report in [v1.15-calibration-outcome.md](v1.15-calibration-outcome.md).
+The historical extraction (288 jobs across Rust 1.97.1–1.98.1;
+[v1.15-historical-evidence.md](v1.15-historical-evidence.md)) confirmed that
+`noise_twin_class_split` did not track demoted-target spikes (median `≤ 0.01985`
+across 161 episodes `> 0.20`), retiring the twin-relative gate proposal while
+retaining the twin as non-blocking telemetry and enforcing effective Rust
+`1.95.0` (`#209`). The fixed 42-day calibration cohort (`2026-09-29` –
+`2026-11-09 UTC`) captured all `168/168` scheduled date × feature-leg slots
+(`117` eligible measuring frozen source `68e6ccd`, `51` ineligible: `44`
+pre-isolation freeze refusals during v1.16, `6` pass-5 40-minute reserve stops,
+`1` non-finite pass). Offline complete-census replay (`v115_replay.py`) found
+hosted `ubuntu-24.04` runners rotated across 7 CPU models and 9 `(image, kernel)`
+pairs, leaving every `(target, feature_leg, cpu)` cell below the 20-date
+minimum (`0/100` qualified, max `15` dates; `proposed: 0`,
+`activation_authorized: false`). Per protocol §3/§7, the empty proposed set
+closed v1.15 without starting a 42-day confirmation window (`T0` unset) or
+control dispatches; existing gates in `dudect-main.yml` and `dudect-pr.yml`
+stay authoritative. Zero `> 0.55` breaches occurred on the four demoted
+targets; four `ct_pkcs8_decrypt > 0.20` breaches on `EPYC 9V74` +
+`sm4-bitsliced-simd` and the prior September 17 `ct_fp_invert` sentinel breach
+remain `cause unresolved`.
+
 **v1.14 — F21 finalize-window study; assurance cycle, NON-PUBLISHING (on
 `main`), measured 2026-09-23.** Workspace stays `1.13.0`; no crate change, no
 CHANGELOG entry, no publish (the v0.14 / v1.10 precedent). One item, spec'd in

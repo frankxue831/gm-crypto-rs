@@ -1,0 +1,2098 @@
+{
+  "activation_authorized": false,
+  "calibration_end": "2026-11-10",
+  "calibration_report_sha256": "98c931c94da2fe855a853da64febc88b229d02dee33e92fd54f8b9ae92c2c3f3",
+  "calibration_start": "2026-09-29",
+  "cells": [
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 4,
+      "feature_leg": "default",
+      "half_dates": [
+        3,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 4,
+      "feature_leg": "default",
+      "half_dates": [
+        3,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 4,
+      "feature_leg": "default",
+      "half_dates": [
+        3,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 4,
+      "feature_leg": "default",
+      "half_dates": [
+        3,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 9,
+      "feature_leg": "default",
+      "half_dates": [
+        5,
+        4
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 9,
+      "feature_leg": "default",
+      "half_dates": [
+        5,
+        4
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 9,
+      "feature_leg": "default",
+      "half_dates": [
+        5,
+        4
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 9,
+      "feature_leg": "default",
+      "half_dates": [
+        5,
+        4
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 7,
+      "feature_leg": "default",
+      "half_dates": [
+        1,
+        6
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 7,
+      "feature_leg": "default",
+      "half_dates": [
+        1,
+        6
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 7,
+      "feature_leg": "default",
+      "half_dates": [
+        1,
+        6
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 7,
+      "feature_leg": "default",
+      "half_dates": [
+        1,
+        6
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "default",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "default",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "default",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "default",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "default",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "default",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "default",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "default",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6975P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "default",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6975P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "default",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6975P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "default",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6975P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "default",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "default",
+      "half_dates": [
+        1,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "default",
+      "half_dates": [
+        1,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "default",
+      "half_dates": [
+        1,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "default",
+      "half_dates": [
+        1,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 15,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        3,
+        12
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 15,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        3,
+        12
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 15,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        3,
+        12
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 15,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        3,
+        12
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 6,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        3,
+        3
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 6,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        3,
+        3
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 6,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        3,
+        3
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 6,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        3,
+        3
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 6,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        1,
+        5
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 6,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        1,
+        5
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 6,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        1,
+        5
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 6,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        1,
+        5
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        2,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        2,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        2,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        2,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        1,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        1,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        1,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        1,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 0,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        0,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 0,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        0,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 0,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        0,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 0,
+      "feature_leg": "sm4-bitsliced",
+      "half_dates": [
+        0,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 12,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        4,
+        8
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 12,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        4,
+        8
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 12,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        4,
+        8
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 12,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        4,
+        8
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 4,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        1,
+        3
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 4,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        1,
+        3
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 4,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        1,
+        3
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 4,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        1,
+        3
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 11,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        5,
+        6
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 11,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        5,
+        6
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 11,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        5,
+        6
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 11,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        5,
+        6
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        0,
+        2
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        0,
+        2
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        0,
+        2
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        0,
+        2
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 13,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        6,
+        7
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 13,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        6,
+        7
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 13,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        6,
+        7
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "current_bound": "0.55",
+      "dates": 13,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        6,
+        7
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 5,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        1,
+        4
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 5,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        1,
+        4
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 5,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        1,
+        4
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "current_bound": "0.55",
+      "dates": 5,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        1,
+        4
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 9,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        2,
+        7
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 9,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        2,
+        7
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 9,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        2,
+        7
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "current_bound": "0.55",
+      "dates": 9,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        2,
+        7
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        0,
+        2
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        0,
+        2
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        0,
+        2
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "current_bound": "0.55",
+      "dates": 2,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        0,
+        2
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon 6973P-C",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        0,
+        1
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        1,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fn_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        1,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_fp_invert"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        1,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "bound": null,
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "current_bound": "0.55",
+      "dates": 1,
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "half_dates": [
+        1,
+        0
+      ],
+      "q90": null,
+      "status": "insufficient-calibration",
+      "target": "ct_hmac_sm3"
+    }
+  ],
+  "collection_summary": {
+    "artifacts": 283,
+    "attempts": 288,
+    "finished_at": "2026-11-29T04:18:18.404649Z",
+    "repository": "frankxue831/gm-crypto-rs",
+    "runs": 288,
+    "schema": 2,
+    "started_at": "2026-11-29T03:39:01.570572Z",
+    "status": "complete",
+    "workflow_id": 273624777,
+    "workflow_path": ".github/workflows/dudect-nightly.yml"
+  },
+  "corpus_sha256": "604f60fb180ff7aa06c9926b287f35f17d4eab7fd73591c0c8ad8ffebcc06401",
+  "counts": {
+    "cells": 100,
+    "eligible_jobs": 117,
+    "eligible_passes": 10910,
+    "exclusions": 899,
+    "existing_gate_breaches": 4,
+    "ineligible_passes": 530,
+    "ineligible_selected_jobs": 51,
+    "jobs": 1010,
+    "manual_or_other_jobs": 236,
+    "missing_dates": 0,
+    "no_job_attempts": 6,
+    "outside_window_jobs": 606,
+    "passes": 11440,
+    "proposed": 0,
+    "selected_jobs": 168
+  },
+  "environment_manifest": [
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20260920.314.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20261004.327.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20260920.314.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20261004.327.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20261018.339.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20261023.334.3",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20261101.360.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20261023.334.3",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "default",
+      "image_version": "20261101.360.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "feature_leg": "default",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "Intel Xeon 6973P-C",
+      "feature_leg": "default",
+      "image_version": "20261023.334.3",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "Intel Xeon 6975P-C",
+      "feature_leg": "default",
+      "image_version": "20261018.96.1",
+      "kernel": "7.0.0-1014-aws"
+    },
+    {
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "feature_leg": "default",
+      "image_version": "20261004.327.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "feature_leg": "default",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20260920.314.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261004.327.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261023.334.3",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261101.360.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261004.327.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261023.334.3",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261101.360.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261101.360.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20260920.314.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261004.327.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "Intel Xeon 6973P-C",
+      "feature_leg": "sm4-bitsliced",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20260920.314.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261023.334.3",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261101.360.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261004.327.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261018.339.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261023.334.3",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20260920.314.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261004.327.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261018.339.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261101.360.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261101.360.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "Intel Xeon 6973P-C",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261101.360.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "feature_leg": "sm4-bitsliced-simd",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20260920.314.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261004.327.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261018.339.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261023.334.3",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261101.360.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261004.327.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261101.360.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261012.334.1",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261023.334.3",
+      "kernel": "6.17.0-1022-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261101.360.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "INTEL XEON PLATINUM 8573C",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "Intel Xeon 6973P-C",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20261026.354.1",
+      "kernel": "7.0.0-1017-azure"
+    },
+    {
+      "cpu": "Intel Xeon Platinum 8370C CPU @ 2.80GHz",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "image_version": "20260927.320.1",
+      "kernel": "6.17.0-1022-azure"
+    }
+  ],
+  "existing_gate_breaches": [
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "job_id": 115142672520,
+      "target": "ct_pkcs8_decrypt",
+      "utc_date": "2026-10-13"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "job_id": 116823943090,
+      "target": "ct_pkcs8_decrypt",
+      "utc_date": "2026-10-16"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "job_id": 127725123221,
+      "target": "ct_pkcs8_decrypt",
+      "utc_date": "2026-11-06"
+    },
+    {
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "feature_leg": "sm4-bitsliced-simd",
+      "job_id": 128992108728,
+      "target": "ct_pkcs8_decrypt",
+      "utc_date": "2026-11-09"
+    }
+  ],
+  "extractor_sha256": {
+    "v115_capture_binding.py": "aea06fbc7fe57e93c7634fa05b247d60005f77640cf2f7c088e085ae23966983",
+    "v115_collect.py": "b92e160346b59aa393b744214023429e403ad835b8ca5472b7ed98fead565dac",
+    "v115_evidence.py": "187a5497132f175ab0e388d7858fdcc14e85be466405a5d23176b0e6f04f2e79",
+    "v115_gate_rules.py": "3bcec82ba671fd5b97810b29819ce92664da1ce6220e1bbda639057018ee85be",
+    "v115_replay.py": "921723fb142c78fe0a1ce4ea3e028930f38c63f4a7aeb047b3b4161713da2bc0"
+  },
+  "fallback": [
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "default",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_fn_invert"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "default",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_fp_invert"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "default",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "default",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "sm4-bitsliced",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_fn_invert"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "sm4-bitsliced",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_fp_invert"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "sm4-bitsliced",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "sm4-bitsliced",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "sm4-bitsliced-simd",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_fn_invert"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "sm4-bitsliced-simd",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_fp_invert"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "sm4-bitsliced-simd",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "sm4-bitsliced-simd",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_fn_invert"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_fp_invert"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_sign_k_class"
+    },
+    {
+      "cpu": null,
+      "current_bound": "0.55",
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "status": "unknown-or-unobserved-cpu-fallback",
+      "target": "ct_hmac_sm3"
+    },
+    {
+      "feature_leg": "sm4-bitsliced-simd",
+      "policy": "0.55 only when raw CPU contains EPYC 9V74; 0.20 otherwise",
+      "status": "unchanged",
+      "target": "ct_sm4_cbc_decrypt_fanout"
+    },
+    {
+      "feature_leg": "sm4-bitsliced-simd,sm4-aead,sm4-xts,sm2-key-exchange,tlcp",
+      "policy": "0.55 only when raw CPU contains EPYC 9V74; 0.20 otherwise",
+      "status": "unchanged",
+      "target": "ct_sm4_cbc_decrypt_fanout"
+    }
+  ],
+  "freeze_sha256": "f4015517e3bceef249415df40cbcda6f19b6307bb9469f4233bb1de45c7c861f",
+  "isolation_sha256": "564fd605d97fcd1bb31da57f5be8b168d71e0aa3f24a2f725de4c697797dd2d0",
+  "missing_dates": [],
+  "no_job_attempts": [
+    {
+      "event": "workflow_dispatch",
+      "reason": "no-jobs-in-api-attempt",
+      "run_attempt": 1,
+      "run_id": 26686413963
+    },
+    {
+      "event": "workflow_dispatch",
+      "reason": "no-jobs-in-api-attempt",
+      "run_attempt": 1,
+      "run_id": 26675487461
+    },
+    {
+      "event": "workflow_dispatch",
+      "reason": "no-jobs-in-api-attempt",
+      "run_attempt": 1,
+      "run_id": 26675485496
+    },
+    {
+      "event": "push",
+      "reason": "no-jobs-in-api-attempt",
+      "run_attempt": 1,
+      "run_id": 25678768368
+    },
+    {
+      "event": "push",
+      "reason": "no-jobs-in-api-attempt",
+      "run_attempt": 1,
+      "run_id": 25642114576
+    },
+    {
+      "event": "push",
+      "reason": "no-jobs-in-api-attempt",
+      "run_attempt": 1,
+      "run_id": 25641896494
+    }
+  ],
+  "output_sha256": {
+    "v1.15-calibration-exclusions.csv": "d10f66ce88342ee52d04ba6a7fc1e17132c8e59c5a3546cbdd94f5182be839ec",
+    "v1.15-calibration-jobs.csv": "364943e94ae5a15e9d7f8247324d0a1a45a73d44226e112572a1d637405f8d6a",
+    "v1.15-calibration-passes.csv": "63c00496322156e24d1cbeddabf99f8eddcdec3f92b8604540d734099a12623d"
+  },
+  "pending_selected_jobs": [],
+  "proposed": [],
+  "replay_crlf_sha256": {
+    "v1.15-calibration-exclusions.csv": "3919c40049452cc474dd184d0d8b8e35f2b33f14bc6f4e9b9e1664aeabcc1d7c",
+    "v1.15-calibration-jobs.csv": "cb9e12ff87ccea64844757d14c49928bbd2bf35b62e5ad96d88db176157cbc90",
+    "v1.15-calibration-passes.csv": "7cfed34e6618e6b042ebb32415ae2a869249c0752c3bfbc334bc5dd6371ab3a5"
+  },
+  "rule_version": "05035d5-v1",
+  "schema": 1,
+  "status": "insufficient evidence",
+  "window_complete": true
+}
