@@ -52,33 +52,30 @@ consume-before-validate and `_free` `catch_unwind`, XTS/TLCP buffer
 zeroization). The C ABI export count (`131`), runtime dependencies, and Rust
 1.87 minimum carry forward. See `docs/v1.20-scope.md`.
 
-### v1.15 — noise-twin calibration (assurance cycle; direction approved 2026-09-27)
+### v1.15 — noise-twin calibration (assurance cycle; closed 2026-11-29 as `insufficient evidence`)
 
-No crate change, no version bump, no publish. Spec `docs/v1.15-scope.md`;
-facts in `docs/v0.5-dudect-recalibration.md` (2026-09-27).
+No crate change, no version bump, no publish, no gate change. Spec
+`docs/v1.15-scope.md`; protocol `docs/v1.15-protocol.md`; final outcome
+`docs/v1.15-calibration-outcome.md`.
 
-**Findings (the corpus is 252 nightly jobs, 2026-08-11 to 09-27):**
-
-- The twin **does not track**. Across 161 demoted-target episodes above 0.20
-  its median stayed ≤ 0.0198.
-- The excess is **target × CPU-class specific** in this corpus; this
-  rejects the current reference, not every possible future design.
-- The 2026-09-17 `ct_fp_invert` sentinel breach is recorded on unchanged
-  code, EPYC 9V74 only; its cause remains unexplained.
-
-**Approved direction (Q15.2 / Q15.5–Q15.7):** retire this twin-relative
-design; derive a frozen candidate table, confirm prospectively, and require
-injected-leak sensitivity evidence before activating relaxed cells. Current
-gates remain authoritative. A baseline-only result leaves activation deferred.
-
-**Execution:** the [study-isolation amendment](docs/v1.15-calibration-freeze.md#study-isolation-amendment-september-30-2026)
-keeps calibration on an immutable source checkout; after its build-only
-qualification, other features may merge to main through ordinary review and CI.
-`dudect-nightly.yml` is the frozen study; `dudect-main.yml` is current-main
-regression coverage. Study bounds never transfer automatically to changed code.
-The September 29–November 9 cohort and subsequent prospective confirmation
-requirements remain fixed; activation requires a separate reviewed PR. The
-v1.14 F21 result stands (`docs/f21-finalize-result.md`).
+- **Historical finding (252 jobs, 2026-08-11 to 09-27):** `noise_twin_class_split`
+  does not track demoted-target spikes (median `≤ 0.0198` across 161 episodes
+  `> 0.20`); relative-gate proposal retired, twin retained as non-blocking
+  telemetry.
+- **Frozen calibration replay (42 days, 2026-09-29 to 11-09 UTC, Rust 1.95.0,
+  `dudect-nightly.yml`):** all `168/168` scheduled slots captured (`117`
+  eligible, `51` ineligible: `44` pre-isolation freeze refusals, `6` pass-5
+  budget stops, `1` non-finite pass). Hosted `ubuntu-24.04` fleet rotation
+  across 7 CPU models kept every `(target, feature_leg, cpu)` cell below the
+  20-date minimum (`0/100` qualified, max `15` dates; `proposed: 0`,
+  `activation_authorized: false`).
+- **Disposition:** study closed under `insufficient evidence` — no prospective
+  confirmation window (`T0` unset), no control dispatches, existing gates in
+  `dudect-main.yml` and `dudect-pr.yml` remain authoritative. Zero `> 0.55`
+  breaches occurred on the four demoted targets; four `ct_pkcs8_decrypt > 0.20`
+  breaches on `EPYC 9V74` + `sm4-bitsliced-simd` (alongside the earlier
+  2026-09-17 `ct_fp_invert` sentinel breach) remain `cause unresolved`. The
+  v1.14 F21 result stands (`docs/f21-finalize-result.md`).
 
 ## Open backlog
 

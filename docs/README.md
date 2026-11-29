@@ -174,6 +174,7 @@ The longitudinal honesty ledger for the dudect timing gate — every time CI-run
 - **v1.15 hosted-runner calibration study (protocol, freeze & reports):**
   - [v1.15-protocol.md](v1.15-protocol.md) — numerical protocol for hosted-runner candidate gates.
   - [v1.15-calibration-freeze.md](v1.15-calibration-freeze.md) — calibration readiness, date declaration, and study-isolation amendment.
+  - [v1.15-calibration-outcome.md](v1.15-calibration-outcome.md) — final 42-day cohort replay outcome (`insufficient evidence`, `proposed: 0`, exclusion accounting, and `ct_pkcs8_decrypt` breach record).
   - [v1.15-evidence-format.md](v1.15-evidence-format.md) — evidence qualification interface.
   - [v1.15-historical-evidence.md](v1.15-historical-evidence.md) — historical nightly corpus analysis.
   - [v1.15-control-builds.md](v1.15-control-builds.md) — structural injected-leak control-build qualification.
@@ -181,7 +182,11 @@ The longitudinal honesty ledger for the dudect timing gate — every time CI-run
   - [v1.15-smoke-diagnostic.md](v1.15-smoke-diagnostic.md) — smoke diagnostic D1 result.
 - **v1.15 machine-readable manifests & corpus data:**
   - [v1.15-archive-manifest.csv](v1.15-archive-manifest.csv) — archived nightly run manifest.
+  - [v1.15-calibration-exclusions.csv](v1.15-calibration-exclusions.csv) — complete-census calibration exclusion table.
   - [v1.15-calibration-isolation.json](v1.15-calibration-isolation.json) — calibration isolation metadata.
+  - [v1.15-calibration-jobs.csv](v1.15-calibration-jobs.csv) — complete-census calibration job manifest (`1,010` jobs).
+  - [v1.15-calibration-passes.csv](v1.15-calibration-passes.csv) — redacted per-pass calibration observations (`11,440` rows).
+  - [v1.15-calibration-summary.json](v1.15-calibration-summary.json) — machine summary, cell/fallback tables, and SHA-256 digests for the calibration replay.
   - [v1.15-isolation.json](v1.15-isolation.json) — frozen study source isolation pin.
   - [v1.15-execution-freeze.json](v1.15-execution-freeze.json) — execution freeze parameters and calendar.
   - [v1.15-capture-build-manifest.json](v1.15-capture-build-manifest.json) — capture build manifest.
