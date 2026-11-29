@@ -872,7 +872,7 @@ fn gmssl_pkcs10_csr_them_to_us() {
     let parsed_default = CertificationRequest::from_pem(&pem_default).expect("parse default csr");
     assert!(parsed_default.verify_signature());
     assert!(!parsed_default.verify_signature_with_id(b"wrong-id"));
-    assert!(parsed_default.attributes_raw().is_empty());
+    assert_eq!(parsed_default.attributes_raw(), []);
     assert!(parsed_default.extension_request_raw().is_none());
 }
 

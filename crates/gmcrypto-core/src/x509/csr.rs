@@ -707,7 +707,7 @@ mod tests {
 
         assert!(csr.verify_signature());
         assert!(!csr.verify_signature_with_id(b"custom-id"));
-        assert!(csr.attributes_raw().is_empty());
+        assert_eq!(csr.attributes_raw(), []);
         assert!(csr.extension_request_raw().is_none());
         assert!(csr.key_usage().is_none());
 
@@ -752,7 +752,7 @@ mod tests {
 
         let parsed = CertificationRequest::from_der(csr.to_der()).expect("parse");
         assert!(parsed.verify_signature_with_id(custom_id));
-        assert!(!parsed.attributes_raw().is_empty());
+        assert_ne!(parsed.attributes_raw(), []);
         assert!(parsed.extension_request_raw().is_some());
         assert_eq!(parsed.key_usage(), Some(ku));
 
@@ -763,7 +763,7 @@ mod tests {
         )
         .expect("SAN present");
         let (san_body, rest) = reader::read_sequence(san_val).expect("SAN seq");
-        assert!(rest.is_empty());
+        assert_eq!(rest, []);
         let (d1, r) = reader::read_context_tagged_implicit(san_body, 2).expect("dns1");
         assert_eq!(d1, b"svc.example.cn");
         let (d2, r) = reader::read_context_tagged_implicit(r, 2).expect("dns2");
@@ -772,7 +772,7 @@ mod tests {
         assert_eq!(ip4, &[10, 0, 0, 1]);
         let (ip6, r) = reader::read_context_tagged_implicit(r, 7).expect("ipv6");
         assert_eq!(ip6, &Ipv6Addr::LOCALHOST.octets());
-        assert!(r.is_empty());
+        assert_eq!(r, []);
     }
 
     #[test]
@@ -991,7 +991,7 @@ JVR2
 
         let parsed = CertificationRequest::from_pem(gmssl_pem).expect("parse GmSSL CSR");
         assert!(parsed.verify_signature(), "GmSSL CSR signature must verify");
-        assert!(parsed.attributes_raw().is_empty());
+        assert_eq!(parsed.attributes_raw(), []);
         assert!(parsed.extension_request_raw().is_none());
         // Exact uncompressed public key check against `gmssl reqparse` output.
         let pk_bytes = parsed.subject_public_key().to_sec1_uncompressed();
