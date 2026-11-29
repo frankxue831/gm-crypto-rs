@@ -8,7 +8,7 @@
 
 **先在浏览器里试试：** [gm-crypto-web](https://www.frankxue.dev/gm-crypto-web/?lang=zh) 用这个库编译成的 WebAssembly 在本地计算 SM2 / SM3 / SM4，不上传数据（未经审计的演示工具，请勿使用生产密钥）。
 
-> ⚠️ **未经第三方安全审计。** 这是个人维护的开源项目，2026 年首次发布，没有支持承诺。现有保障都来自项目内部：CI 里的标准向量测试、与 GmSSL 3.2.0 的互通测试、`dudect` 计时检测、35 个 `cargo-fuzz` 目标。请自行审阅代码后再使用。威胁模型和漏洞报告方式见 [`SECURITY.md`](SECURITY.md)。
+> ⚠️ **未经第三方安全审计。** 这是个人维护的开源项目，2026 年首次发布，没有支持承诺。现有保障都来自项目内部：CI 里的标准向量测试、与 GmSSL 3.2.0 的互通测试、`dudect` 计时检测、36 个 `cargo-fuzz` 目标。请自行审阅代码后再使用。威胁模型和漏洞报告方式见 [`SECURITY.md`](SECURITY.md)。
 
 ## 安装
 
@@ -83,7 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | SM4-GCM / SM4-CCM | RFC 8998 | `sm4-aead` |
 | SM4-XTS（仅保密性） | GB/T 17964-2021 | `sm4-xts` |
 | SM2 密钥交换（含密钥确认） | GB/T 32918.3-2016 | `sm2-key-exchange` |
-| X.509（SM2）证书解析、验证和线性链验证 | GM/T 0015-2012（已被 GM/T 0015-2023 替代） | `x509` |
+| X.509（SM2）证书解析、验证、线性链验证与 PKCS#10 CSR | GM/T 0015-2012（已被 GM/T 0015-2023 替代）、RFC 2986 | `x509` |
 | TLCP 密钥派生、记录保护、签名 / 加密证书对验证 | GB/T 38636-2020 | `tlcp` |
 
 C 语言等调用方请用 [`gmcrypto-c`](crates/gmcrypto-c/README.md)。`gmcrypto-simd` 是内部后端，不要直接依赖。
@@ -99,15 +99,15 @@ C 语言等调用方请用 [`gmcrypto-c`](crates/gmcrypto-c/README.md)。`gmcryp
 
 这种检测只能说明**在给定样本量下没有检出**计时差异，不能证明没有。完整说明和历史数据见 [`SECURITY.md`](SECURITY.md)。
 
-此外，CI 每次都会和 GmSSL 3.2.0（广泛使用的参考实现，固定版本从源码构建）跑 13 项互通测试：版本校验、SM2 签名交叉验签、SM2 与 SM4-CBC/CTR/GCM 密文交叉解密，以及 HMAC-SM3 / PBKDF2 逐字节比对（不含 CCM / XTS / 密钥交换 / X.509 / TLCP）。这是合并前必须通过的检查：输出不一致会阻止合并，只有构建环境等基础设施故障时才跳过。
+此外，CI 每次都会和 GmSSL 3.2.0（广泛使用的参考实现，固定版本从源码构建）跑 15 项互通测试：版本校验、SM2 签名交叉验签、SM2 与 SM4-CBC/CTR/GCM 密文交叉解密、HMAC-SM3 / PBKDF2 逐字节比对，以及 PKCS#10 SM2 CSR 双向解析与签发（不含 CCM / XTS / 密钥交换 / X.509 链 / TLCP）。这是合并前必须通过的检查：输出不一致会阻止合并，只有构建环境等基础设施故障时才跳过。
 
 ## 本库提供什么
 
 | | 本库 | 在哪里核对 |
 |---|---|---|
 | CI 计时检测 | ✅ 用 `dudect` 检测 20 个涉及密钥的操作，外加一个必须被检出的对照组；16 个在 PR 冒烟（10K×3）和每晚（100K×5）超阈值时使任务失败（`ct_sm4_cbc_decrypt_fanout` 在 EPYC 9V74 为 `0.55`），4 个为 PR 遥测 / 每晚 `0.55` 哨兵。仅在改动密码学代码的 PR 和每晚运行，非强制合并检查 | [`dudect-pr.yml`](.github/workflows/dudect-pr.yml)、[`dudect-main.yml`](.github/workflows/dudect-main.yml) |
-| CI 模糊测试 | ✅ 35 个 `cargo-fuzz` 目标，每晚运行 | [`fuzz-nightly.yml`](.github/workflows/fuzz-nightly.yml)、[`fuzz/fuzz_targets`](fuzz/fuzz_targets) |
-| 与 GmSSL 3.2.0 互通 | ✅ 每次 CI 跑 13 项测试（版本校验、SM2 交叉验签、SM2 与 SM4-CBC/CTR/GCM 交叉解密、HMAC-SM3/PBKDF2 逐字节比对） | [`ci.yml`](.github/workflows/ci.yml) |
+| CI 模糊测试 | ✅ 36 个 `cargo-fuzz` 目标，每晚运行 | [`fuzz-nightly.yml`](.github/workflows/fuzz-nightly.yml)、[`fuzz/fuzz_targets`](fuzz/fuzz_targets) |
+| 与 GmSSL 3.2.0 互通 | ✅ 每次 CI 跑 15 项测试（版本校验、SM2 交叉验签、SM2 与 SM4-CBC/CTR/GCM 交叉解密、HMAC-SM3/PBKDF2 逐字节比对、PKCS#10 CSR 双向互通） | [`ci.yml`](.github/workflows/ci.yml) |
 | SM4 S 盒 | ✅ 默认不用密钥相关的字节查表（扫描全部 256 项，速度较慢；可选 bitsliced / SIMD） | [`sm4/cipher.rs`](crates/gmcrypto-core/src/sm4/cipher.rs) |
 | C ABI | ✅ 131 个入口函数 | [`gmcrypto-c`](crates/gmcrypto-c) |
 | `no_std` | ✅ `no_std` + `alloc`；CI 构建 wasm32 | [`ci.yml`](.github/workflows/ci.yml) |

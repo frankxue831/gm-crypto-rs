@@ -488,10 +488,10 @@ jobs:
             exit 1
           fi
           echo "oracle: $got"
-      # `--features sm4-aead` reaches 13 tests rather than the 11 a
-      # default-features run sees: the two SM4-GCM interop tests are cfg-gated
-      # on that feature.
-      - name: gmssl interop suite (13 tests)
+      # `--features sm4-aead,x509` reaches 15 tests rather than the 11 a
+      # default-features run sees: 2 SM4-GCM interop tests (`sm4-aead`) plus
+      # 2 bidirectional PKCS#10 SM2 CSR interop tests (`x509`).
+      - name: gmssl interop suite (15 tests)
         id: gmssl-suite
         if: steps.gmssl-provision.outcome == 'success' && steps.gmssl-version.outcome == 'success'
         shell: bash
@@ -499,10 +499,10 @@ jobs:
           GMCRYPTO_GMSSL: '1'
         run: |
           set -euo pipefail
-          cargo test -p gmcrypto-core --test interop_gmssl --features sm4-aead \
+          cargo test -p gmcrypto-core --test interop_gmssl --features sm4-aead,x509 \
             -- --nocapture 2>&1 | tee interop.txt
           # The suite self-skips - and PASSES - when GMCRYPTO_GMSSL is unset.
-          # If the variable ever fails to reach the test process, all 13 report
+          # If the variable ever fails to reach the test process, all 15 report
           # green while testing nothing. Same bug class as the missing seeds
           # dir that mis-reported 44 consecutive nightly runs as CRASH.
           if grep -q 'skipping: GMCRYPTO_GMSSL' interop.txt; then
@@ -512,8 +512,8 @@ jobs:
           # Census guard: catches a test being added without this count moving.
           # Brittle to libtest output-format changes; the skip check above is
           # the load-bearing one.
-          if ! grep -qE '13 passed' interop.txt; then
-            echo "::error::expected 13 interop tests to pass - census drifted"
+          if ! grep -qE '15 passed' interop.txt; then
+            echo "::error::expected 15 interop tests to pass - census drifted"
             exit 1
           fi
       - name: Report GmSSL interoperability status
