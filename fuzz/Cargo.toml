@@ -344,5 +344,15 @@ test = false
 doc = false
 bench = false
 
+# v1.20 — PKCS#10 SM2 CSR strict-DER + PEM decode, self-signature verify, and
+# byte-idempotent re-parse over adversarial bytes (no-panic / single None
+# invariant).
+[[bin]]
+name = "fuzz_pkcs10_csr"
+path = "fuzz_targets/fuzz_pkcs10_csr.rs"
+test = false
+doc = false
+bench = false
+
 # v0.14 — its own workspace so it is excluded from the parent.
 [workspace]

@@ -48,7 +48,7 @@ env:
   CARGO_FUZZ_VERSION: '0.13.2'
   # v0.20 — single source of truth for the target list, shared by the fuzz
   # sweep and the coverage job (`>-` folds the newlines into one space-
-  # separated string). 33 targets: 16 from v0.14 + the 2 v0.20 streaming-
+  # separated string). 36 targets: 16 from v0.14 + the 2 v0.20 streaming-
   # decryptor differentials + the 7 post-1.0 hardening targets (#98: SM3 /
   # HMAC-SM3 / C-ABI / CBC+GCM-encrypt; #99: CCM+XTS encrypt round-trips)
   # + v1.1's fuzz_sm2_kx (adversarial peer R_B/S_B bytes into the
@@ -58,7 +58,9 @@ env:
   # fuzz_x509_chain (chain + certificate-pair verification) + v1.10's
   # fuzz_sm4_xts_sectors (multi-sector vs looped single-shot) and
   # fuzz_sm4_gcm_tag_len_roundtrip (truncated-tag round-trip) + v1.11's
-  # fuzz_sm4_aead_traits (aead 0.6 trait path vs the inherent path).
+  # fuzz_sm4_aead_traits (aead 0.6 trait path vs the inherent path) + v1.12's
+  # fuzz_sm4_ccm_streaming_{decrypt,encrypt} + v1.20's fuzz_pkcs10_csr
+  # (PKCS#10 SM2 CSR DER/PEM decode + verify + re-parse).
   # MUST list every [[bin]] in fuzz/Cargo.toml — a target missing here
   # still compiles (fuzz-build.yml builds all) but is silently never
   # fuzzed nor coverage-measured (the #98/#99 drift this note guards).
@@ -73,6 +75,7 @@ env:
     fuzz_tlcp_cbc_deprotect fuzz_tlcp_gcm_deprotect fuzz_x509_chain
     fuzz_sm4_xts_sectors fuzz_sm4_gcm_tag_len_roundtrip fuzz_sm4_aead_traits
     fuzz_sm4_ccm_streaming_decrypt fuzz_sm4_ccm_streaming_encrypt
+    fuzz_pkcs10_csr
   # Issue #163 follow-up (L0 evidence) — the subset of FUZZ_TARGETS that
   # reaches SM4 (`Sm4Cipher` directly, a mode, the TLCP record layer,
   # PKCS#8 SM4-CBC decrypt, or the C ABI). The `fuzz-simd` job re-sweeps

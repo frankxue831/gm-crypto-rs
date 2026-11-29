@@ -54,7 +54,7 @@ SM2 signing is the first of the [examples further down](#more-examples).
 > in-CI gmssl 3.2.0 interop (all 13 tests, run with `sm4-aead`; cross-validated against a pinned from-source
 > build of a widely used reference implementation; a required check: a mismatch blocks merging, infrastructure
 > failures only skip), an in-CI `dudect`
-> timing-leak harness, and a 35-target `cargo-fuzz` suite. This is a solo-maintained, best-effort open-source
+> timing-leak harness, and a 36-target `cargo-fuzz` suite. This is a solo-maintained, best-effort open-source
 > project with no support SLA. Review the code and **use at your own risk.** See
 > [`SECURITY.md`](SECURITY.md) for the threat model and disclosure process.
 
@@ -108,7 +108,7 @@ Three crates, released together at one lockstep version:
 | | This crate | Where to check |
 |---|---|---|
 | Timing checks in CI | ✅ `dudect` on 20 secret-dependent operations plus a negative control that must fire; 16 fail the job on PR smoke (10K×3) and nightly (100K×5, with a `0.55` EPYC 9V74 exception for `ct_sm4_cbc_decrypt_fanout`), 4 are PR telemetry / nightly `0.55` sentinels. Runs on PRs touching crypto code and nightly; not a required merge check | [`dudect-pr.yml`](.github/workflows/dudect-pr.yml), [`dudect-main.yml`](.github/workflows/dudect-main.yml), [how it's checked](#how-constant-time-is-checked) |
-| Fuzzing in CI | ✅ 35 `cargo-fuzz` targets, nightly | [`fuzz-nightly.yml`](.github/workflows/fuzz-nightly.yml), [`fuzz/fuzz_targets`](fuzz/fuzz_targets) |
+| Fuzzing in CI | ✅ 36 `cargo-fuzz` targets, nightly | [`fuzz-nightly.yml`](.github/workflows/fuzz-nightly.yml), [`fuzz/fuzz_targets`](fuzz/fuzz_targets) |
 | GmSSL 3.2.0 interop | ✅ 13 tests on every CI run (version check, SM2 cross-verify, SM2 + SM4-CBC/CTR/GCM cross-decrypt, HMAC-SM3/PBKDF2 byte-equal) | [`ci.yml`](.github/workflows/ci.yml) |
 | SM4 S-box | ✅ no secret-indexed table lookups by default (256-entry scan, slower; bitsliced / SIMD optional) | [`sm4/cipher.rs`](crates/gmcrypto-core/src/sm4/cipher.rs) |
 | C ABI | ✅ 131 entry points | [`gmcrypto-c`](crates/gmcrypto-c) |
@@ -169,7 +169,7 @@ The full discipline, the hosted-runner noise history, and every demotion with
 its data are in [`SECURITY.md`](SECURITY.md) and
 [`docs/v0.5-dudect-recalibration.md`](docs/v0.5-dudect-recalibration.md).
 
-Beyond timing: KAT vectors in CI, 35 `cargo-fuzz` targets run nightly, and an
+Beyond timing: KAT vectors in CI, 36 `cargo-fuzz` targets run nightly, and an
 interop suite against a pinned from-source [GmSSL](https://github.com/guanzhi/GmSSL)
 3.2.0 — a widely used reference implementation — covering SM2 signatures
 (cross-verify), SM2 and SM4-CBC/CTR/GCM ciphertexts (cross-decrypt), and
