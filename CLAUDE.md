@@ -30,19 +30,19 @@ Release state table below and in `docs/`.
 
 | | |
 |---|---|
-| Live on crates.io | **`1.19.0`** — all three crates, published 2026-11-24 from `44b46f797641d52f93badfbb49edc29d805d18a5`. Tag [`v1.19.0`](https://github.com/frankxue831/gm-crypto-rs/tree/v1.19.0) on `origin` has a verified ED25519 signature. Registry links and publication times: [version history](docs/version-history.md#cycles). The previous release was `1.18.0` on 2026-11-22 from `d6a6a9e`. |
-| Workspace version | `1.20.0` release candidate. Bump all three crates and their exact sibling pins together for a publishing cycle. Assurance-only cycles keep the workspace version. |
+| Live on crates.io | **`1.20.0`** — all three crates, published 2026-11-29 from `c5c5655d4b24d4e54abe32d2a991094d4fa9c783`. Tag [`v1.20.0`](https://github.com/frankxue831/gm-crypto-rs/tree/v1.20.0) on `origin` has a verified ED25519 signature. Registry links and publication times: [version history](docs/version-history.md#cycles). The previous release was `1.19.0` on 2026-11-24 from `44b46f7`. |
+| Workspace version | `1.20.0` (published). Bump all three crates and their exact sibling pins together for a publishing cycle. Assurance-only cycles keep the workspace version. |
 | Gate #1 | 1.20.0 passed on 2026-11-29 at `ed36e2b` against downstream `4299f98`. See [the gate evidence](docs/v1.20.0-gate1-evidence.md). `docs/ECOSYSTEM.md` §8 requires a PASS before each publish. The evidence attaches to any tip where `git diff <gated-sha> <tip> --stat -- crates/ Cargo.toml` is empty. Rerun the gate if that diff shows changes. Running the gate script is ordinary agent work. |
 
 The maintainer controls `cargo publish` and SSH tag signing. Agents need
 **explicit delegation for each release and action**. The usual agent path
 is branch + PR. The maintainer
 delegated publication for 1.11.0, 1.12.0 and 1.13.0, and both publication
-and tag signing for 1.18.0.
+and tag signing for 1.18.0 and 1.20.0.
 
 ### v1.20 — PKCS#10 SM2 CSR and security/FFI hardening
 
-The release candidate adds `gmcrypto_core::x509::csr` (gated under existing
+The 1.20.0 release adds `gmcrypto_core::x509::csr` (gated under existing
 `x509`: `SubjectName`, `CsrBuilder`, `CertificationRequest`, `PEM_LABEL`, plus
 additive `KeyUsage` constants/`empty`/`union`) with offline OpenSSL 4.1.0 +
 GmSSL 3.2.0 KATs, CI GmSSL CSR interop (`--features sm4-aead,x509`, 15 tests),

@@ -28,9 +28,8 @@ published across `gmcrypto-simd`, `gmcrypto-core`, and `gmcrypto-c` together.
 
 | Version | Supported |
 |---|---|
-| `1.20.x` | From publication of 1.20.0 |
-| `1.19.x` | Until publication of 1.20.0 |
-| `< 1.19` | No |
+| `1.20.x` | Yes — published 2026-11-29 |
+| `< 1.20` | No |
 
 Only the latest released minor version receives security fixes. There is no
 LTS branch.

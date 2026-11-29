@@ -5,7 +5,7 @@ the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.20.0] - pending publication
+## [1.20.0] - 2026-11-29
 
 The Rust API additions preserve compatibility with 1.19. The C ABI export
 surface (`131` symbols), runtime dependencies, `unsafe_code = "forbid"` in
@@ -2876,8 +2876,8 @@ last two in a follow-up pass.
   Comb-table optimization deferred to v0.2.
 - **Variable-time-multiplier CPUs are out of scope.**
 
-[Unreleased]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.19.0...HEAD
-[1.20.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.19.0...ed36e2b86e40750ddec16f1171e0642a994cc4b0
+[Unreleased]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.20.0...HEAD
+[1.20.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.16.0...v1.17.0
