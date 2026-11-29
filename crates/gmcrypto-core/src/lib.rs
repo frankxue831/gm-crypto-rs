@@ -22,7 +22,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! gmcrypto-core = "1.19"
+//! gmcrypto-core = "1.20"
 //! ```
 //!
 //! `default = []` — the base build is the primitives below with no optional

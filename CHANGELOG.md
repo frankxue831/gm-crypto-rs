@@ -5,6 +5,58 @@ the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.20.0] - pending publication
+
+The Rust API additions preserve compatibility with 1.19. The C ABI export
+surface (`131` symbols), runtime dependencies, `unsafe_code = "forbid"` in
+`gmcrypto-core`, and the Rust 1.87 minimum stay the same. See
+[the release scope](docs/v1.20-scope.md).
+
+### Added
+
+- **PKCS#10 SM2 Certificate Signing Requests (RFC 2986 / GM/T 0015)** in
+  `gmcrypto_core::x509::csr` behind the existing `x509` feature (#293, #294):
+  - `SubjectName` builder (`country`, `state`, `locality`, `organization`,
+    `organizational_unit`, `common_name`, `to_der`) emitting canonical
+    single-AVA RDNs (`PrintableString` for `C`, `UTF8String` for other fields).
+  - `CsrBuilder` (`new`, `from_subject_raw`, `key_usage`, `san_dns`, `san_ip`,
+    `sign`, `sign_with_id`) producing strict-DER `CertificationRequest` (`v1(0)`,
+    uncompressed 65-byte SEC1 SPKI, empty `A0 00` attributes by default or a
+    single RFC 2985 `extensionRequest` attribute carrying `keyUsage` and/or
+    `subjectAltName` DNS/IPv4/IPv6, `sm2-sign-with-sm3` with absent parameters).
+  - `CertificationRequest` strict-DER and RFC 7468 PEM (`"CERTIFICATE REQUEST"`)
+    parser (`from_der`, `from_pem`, `to_der`, `to_pem`) separated from
+    self-signature verification (`verify_signature`, `verify_signature_with_id`),
+    plus `subject_public_key`, `cri_raw`, `subject_raw`, `attributes_raw`,
+    `extension_request_raw`, `signature_raw`, and `key_usage` accessors.
+  - Additive `x509::KeyUsage` bit constants (`DIGITAL_SIGNATURE`..`DECIPHER_ONLY`),
+    `KeyUsage::empty()`, and `KeyUsage::union()`.
+- **External CSR KATs, CI GmSSL interop, and fuzz coverage** (#294, #295, #296):
+  - Offline integration KATs (`tests/x509_csr_kat.rs`) verifying an
+    independently generated OpenSSL 4.1.0 SM2 CSR carrying `extensionRequest`
+    (`KeyUsage` + DNS/IPv4/IPv6 `SAN`) and a bare GmSSL 3.2.0 CSR.
+  - Bidirectional GmSSL 3.2.0 CSR interop (`gmssl reqgen` → Rust parse/verify;
+    Rust `CsrBuilder` → `gmssl reqparse` + `gmssl reqsign` → Rust
+    `x509::verify_chain`, plus custom SM2 signer ID via `-req_sm2_id`) enabled
+    in CI (`--features sm4-aead,x509`, `13 → 15` interop tests).
+  - `fuzz/fuzz_targets/fuzz_pkcs10_csr.rs` with 4 curated seeds (`35 → 36`
+    nightly `cargo-fuzz` targets).
+
+### Fixed
+
+- **Secret redaction, buffer zeroization, and FFI hardening** (#292):
+  - Replaced `#[derive(Debug)]` on `sec1::EcPrivateKey` with a manual redacted
+    `Debug` impl (`[REDACTED]`) and zeroized the temporary decoded scalar buffer
+    in `sec1::decode`.
+  - Enforced consume-before-validate semantics in `gmcrypto_sm3_finalize`,
+    `gmcrypto_hmac_sm3_finalize`, and `gmcrypto_hmac_sm3_verify` so valid
+    handles are always freed even when output pointers are null, preventing
+    memory leaks on caller error.
+  - Wrapped all `gmcrypto_*_free` entry points in `std::panic::catch_unwind`
+    to uphold the no-unwind-across-FFI invariant.
+  - Zeroized temporary keystream/tweak/plaintext buffers across `sm4::mode_xts`
+    and `tlcp::record` on drop/return.
+
 ## [1.19.0] - 2026-11-24
 
 The Rust and C API additions preserve compatibility with 1.18. Runtime
@@ -2825,6 +2877,7 @@ last two in a follow-up pass.
 - **Variable-time-multiplier CPUs are out of scope.**
 
 [Unreleased]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.19.0...HEAD
+[1.20.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.19.0...ed36e2b86e40750ddec16f1171e0642a994cc4b0
 [1.19.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.16.0...v1.17.0

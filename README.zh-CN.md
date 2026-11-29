@@ -18,7 +18,7 @@ cargo add gmcrypto-core
 
 ```toml
 [dependencies]
-gmcrypto-core = "1.19"
+gmcrypto-core = "1.20"
 getrandom = { version = "0.4", default-features = false, features = ["sys_rng"] }
 ```
 

@@ -19,6 +19,23 @@ only a condensed current-release block — see its `Don't` section.
 
 ## Cycles
 
+**v1.20 — PKCS#10 SM2 CSR and security/FFI hardening (1.20.0 release
+candidate).** `gmcrypto-core` adds `x509::csr` behind the existing `x509`
+feature (`SubjectName`, `CsrBuilder`, `CertificationRequest`, RFC 7468
+`"CERTIFICATE REQUEST"` PEM helpers, optional RFC 2985 `extensionRequest`
+for `KeyUsage` and `SubjectAltName` DNS/IPv4/IPv6, plus additive `KeyUsage`
+constants, `empty()`, and `union()`). Assurance coverage adds offline
+OpenSSL 4.1.0 + GmSSL 3.2.0 KATs (`tests/x509_csr_kat.rs`), widens CI GmSSL
+3.2.0 interop to `--features sm4-aead,x509` (`13 → 15` tests), and adds
+`fuzz_pkcs10_csr` with 4 curated seeds (`35 → 36` nightly fuzz targets).
+Also ships PR #292 hardening (`sec1::EcPrivateKey` redacted `Debug` + decode
+zeroization, consume-before-validate in `gmcrypto_{sm3,hmac_sm3}_*`,
+`catch_unwind` across all `gmcrypto_*_free` entry points, and XTS/TLCP
+temporary-buffer zeroization). C ABI exports (`131`), runtime dependencies,
+`unsafe_code = "forbid"` in `gmcrypto-core`, and MSRV 1.87 stay unchanged.
+Gate #1 passed at `ed36e2b` against downstream `4299f98`
+([evidence](v1.20.0-gate1-evidence.md)). See [the v1.20 scope](v1.20-scope.md).
+
 **v1.19 — C ABI parity, SM4-CTR and compressed SEC1 public keys; PUBLISHED
 2026-11-24 as 1.19.0.** All three crates shipped from
 [`44b46f797641d52f93badfbb49edc29d805d18a5`](https://github.com/frankxue831/gm-crypto-rs/commit/44b46f797641d52f93badfbb49edc29d805d18a5).
