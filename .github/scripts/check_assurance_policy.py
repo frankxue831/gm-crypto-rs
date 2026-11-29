@@ -485,7 +485,7 @@ def audit(ci: str, gitleaks: str, dudect_pr: str, dudect_nightly: str, timing: s
     reviewed_job_fingerprints = {
         "build": "340d3054519b2405e0edc5559c9c2cc422e98f3f550678f41d178bbffd6975be",
         "cabi": "e69eb1793f1e14937539ae746b682e408d14695dea07b66b24d6356bb7f20f82",
-        "GmSSL": "796eafa03285b30a7b70389b5c4ddab6f064fae0339f3b898de0210a4601ab79",
+        "GmSSL": "cd446f97d0cda9b1ac4809344e36fa21e146d4f4b4687c86bae21164e1f5a8c5",
         "cargo-deny": "49166a885bcc9ca595b8f69bae732f84344df5e30a34993c696747b9304c2dce",
         "gitleaks scan": "c7889df5e874f1a5cee871c24cd49cc539d845c0627861e49b1a9e6335d1c15f",
         "PR dudect": "8cf76b3c24c5ed8276c718f51849fbaf3a3cb7459278d797f9ae354815b9e9df",
@@ -897,7 +897,7 @@ def audit(ci: str, gitleaks: str, dudect_pr: str, dudect_nightly: str, timing: s
     cache = step_named(interop, "Cache GmSSL install prefix")
     provision = step_named(interop, "Provision GmSSL ${{ env.GMSSL_TAG }} oracle")
     version = step_named(interop, "Assert oracle version (drift guard)")
-    suite = step_named(interop, "gmssl interop suite (13 tests)")
+    suite = step_named(interop, "gmssl interop suite (15 tests)")
     report = step_named(interop, "Report GmSSL interoperability status")
     put_path = step_named(interop, "Put gmssl on PATH")
     interop_env = indented_block(interop, "env:", 4)
@@ -936,7 +936,7 @@ def audit(ci: str, gitleaks: str, dudect_pr: str, dudect_nightly: str, timing: s
             "- name: Provision GmSSL ${{ env.GMSSL_TAG }} oracle",
             "- name: Put gmssl on PATH",
             "- name: Assert oracle version (drift guard)",
-            "- name: gmssl interop suite (13 tests)",
+            "- name: gmssl interop suite (15 tests)",
             "- name: Report GmSSL interoperability status",
         ),
     )
@@ -1100,7 +1100,7 @@ def audit(ci: str, gitleaks: str, dudect_pr: str, dudect_nightly: str, timing: s
         == "steps.gmssl-provision.outcome == 'success' && steps.gmssl-version.outcome == 'success'",
     )
     suite_command = (
-        "cargo test -p gmcrypto-core --test interop_gmssl --features sm4-aead \\\n"
+        "cargo test -p gmcrypto-core --test interop_gmssl --features sm4-aead,x509 \\\n"
         "-- --nocapture 2>&1 | tee interop.txt"
     )
     suite_skip_guard = (
@@ -1110,8 +1110,8 @@ def audit(ci: str, gitleaks: str, dudect_pr: str, dudect_nightly: str, timing: s
         "fi"
     )
     suite_census_guard = (
-        "if ! grep -qE '13 passed' interop.txt; then\n"
-        'echo "::error::expected 13 interop tests to pass - census drifted"\n'
+        "if ! grep -qE '15 passed' interop.txt; then\n"
+        'echo "::error::expected 15 interop tests to pass - census drifted"\n'
         "exit 1\n"
         "fi"
     )
@@ -1755,8 +1755,8 @@ def mutation_self_test() -> list[str]:
         "tolerated interoperability suite",
         "interoperability suite is blocking",
         ci=CI.replace(
-            "      - name: gmssl interop suite (13 tests)\n",
-            "      - name: gmssl interop suite (13 tests)\n        continue-on-error: true\n",
+            "      - name: gmssl interop suite (15 tests)\n",
+            "      - name: gmssl interop suite (15 tests)\n        continue-on-error: true\n",
             1,
         ),
     )
@@ -2167,7 +2167,7 @@ def mutation_self_test() -> list[str]:
         "GmSSL cargo-test pipeline replaced with true",
         "GmSSL interoperability command is structurally blocking",
         ci=CI.replace(
-            "          cargo test -p gmcrypto-core --test interop_gmssl --features sm4-aead \\\n"
+            "          cargo test -p gmcrypto-core --test interop_gmssl --features sm4-aead,x509 \\\n"
             "            -- --nocapture 2>&1 | tee interop.txt",
             "          true",
             1,
@@ -2353,7 +2353,7 @@ def mutation_self_test() -> list[str]:
         )
 
     gmssl_command = (
-        "          cargo test -p gmcrypto-core --test interop_gmssl --features sm4-aead \\\n"
+        "          cargo test -p gmcrypto-core --test interop_gmssl --features sm4-aead,x509 \\\n"
         "            -- --nocapture 2>&1 | tee interop.txt"
     )
     must_reject(
@@ -2382,7 +2382,7 @@ def mutation_self_test() -> list[str]:
         ci=replace_once(
             CI,
             gmssl_command,
-            "          printf '13 passed\\n' > interop.txt",
+            "          printf '15 passed\\n' > interop.txt",
             "GmSSL fake census",
         ),
     )
@@ -2790,8 +2790,8 @@ def mutation_self_test() -> list[str]:
         "GmSSL interoperability suite metadata is blocking",
         ci=replace_once(
             CI,
-            "      - name: gmssl interop suite (13 tests)\n",
-            "      - name: gmssl interop suite (13 tests)\n        shell: bash\n",
+            "      - name: gmssl interop suite (15 tests)\n",
+            "      - name: gmssl interop suite (15 tests)\n        shell: bash\n",
             "GmSSL suite shell",
         ),
     )
@@ -2817,7 +2817,7 @@ def mutation_self_test() -> list[str]:
             CI,
             "ci",
             "interop-gmssl",
-            "gmssl interop suite (13 tests)",
+            "gmssl interop suite (15 tests)",
             "GmSSL interoperability script matches reviewed canonical execution",
         ),
         (
@@ -2972,9 +2972,9 @@ def mutation_self_test() -> list[str]:
             replace_in_step(
                 CI,
                 "interop-gmssl",
-                "gmssl interop suite (13 tests)",
-                "      - name: gmssl interop suite (13 tests)\n",
-                "      - name: gmssl interop suite (13 tests)\n"
+                "gmssl interop suite (15 tests)",
+                "      - name: gmssl interop suite (15 tests)\n",
+                "      - name: gmssl interop suite (15 tests)\n"
                 '        "continue-on-error" : true\n',
                 "GmSSL quoted continue",
             ),
@@ -3039,7 +3039,7 @@ def mutation_self_test() -> list[str]:
         ci=replace_in_step(
             CI,
             "interop-gmssl",
-            "gmssl interop suite (13 tests)",
+            "gmssl interop suite (15 tests)",
             "        id: gmssl-suite\n",
             "        id: gmssl-suite\n        id: bypass-suite\n",
             "duplicate suite id",
@@ -4353,7 +4353,7 @@ def mutation_self_test() -> list[str]:
             ci=replace_in_step(
                 CI,
                 "interop-gmssl",
-                "gmssl interop suite (13 tests)",
+                "gmssl interop suite (15 tests)",
                 "        id: gmssl-suite\n",
                 injected + "        id: gmssl-suite\n",
                 label,
@@ -4374,7 +4374,7 @@ def mutation_self_test() -> list[str]:
         ci=replace_in_step(
             tolerate_anchor,
             "interop-gmssl",
-            "gmssl interop suite (13 tests)",
+            "gmssl interop suite (15 tests)",
             "        id: gmssl-suite\n",
             "        *tolerate: true\n        id: gmssl-suite\n",
             "GmSSL suite alias tolerance",
