@@ -28,7 +28,8 @@ published across `gmcrypto-simd`, `gmcrypto-core`, and `gmcrypto-c` together.
 
 | Version | Supported |
 |---|---|
-| `1.19.x` | Yes — published 2026-11-24 |
+| `1.20.x` | From publication of 1.20.0 |
+| `1.19.x` | Until publication of 1.20.0 |
 | `< 1.19` | No |
 
 Only the latest released minor version receives security fixes. There is no
@@ -350,6 +351,18 @@ rationales apply directly (`docs/v1.19-scope.md` Q19.1–Q19.6):
   public `(p + 1) / 4` field exponentiation; zero secret inputs), while
   keeping uncompressed decoding contracts unchanged on `from_sec1_bytes`,
   `spki::decode`, `sec1::decode`, and `gmcrypto_sm2_pubkey_new`.
+
+**The v1.20 additions (`gmcrypto_core::x509::csr` PKCS#10 SM2 CSR) add NO
+dudect target** (`docs/v1.20-scope.md` Q20.1–Q20.6):
+- `CsrBuilder::{sign, sign_with_id}` assemble public DER metadata
+  (`SubjectName`, `SubjectPublicKeyInfo`, optional `extensionRequest`) and
+  delegate the sole secret-key operation directly to `sm2::sign_with_id`
+  (already gated by `ct_sign` and `ct_sign_k_class`).
+- `CertificationRequest::{from_der, from_pem, verify_signature,
+  verify_signature_with_id}` operate strictly on **public** wire bytes and
+  public keys (zero secret inputs); parser robustness and failure-mode
+  opacity are enforced by `fuzz_pkcs10_csr`, offline OpenSSL 4.1.0 + GmSSL
+  3.2.0 KATs, and in-CI GmSSL interop.
 
 **Cfg-gated on `sm2-key-exchange` (1):**
 
