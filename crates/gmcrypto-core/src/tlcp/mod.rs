@@ -19,7 +19,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! gmcrypto-core = { version = "1.20", features = ["tlcp"] }
+//! gmcrypto-core = { version = "1.21", features = ["tlcp"] }
 //! ```
 //!
 //! # Example

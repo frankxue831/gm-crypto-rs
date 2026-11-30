@@ -5,6 +5,48 @@ the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-11-30
+
+The C ABI additions preserve compatibility with 1.20 (`131 → 158` exported
+symbols in `gmcrypto-c`). The `gmcrypto-core` and `gmcrypto-simd` public APIs,
+runtime dependencies, `unsafe_code = "forbid"` in `gmcrypto-core`, and the Rust
+1.87 minimum stay the same. See [the release scope](docs/v1.21-scope.md).
+
+### Added
+
+- **Compressed SEC1 public key C ABI** in `gmcrypto-c` (#302):
+  `GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE` (`33`),
+  `gmcrypto_sm2_pubkey_from_sec1_compressed`, and
+  `gmcrypto_sm2_pubkey_to_sec1_compressed` exposing `02`/`03 || X` compressed
+  SEC1 import/export while keeping `gmcrypto_sm2_pubkey_new` strictly 65-byte
+  uncompressed.
+- **PKCS#10 SM2 CSR handle and `KeyUsage` bit constants C ABI** in `gmcrypto-c`
+  (#302): opaque `gmcrypto_x509_csr_t` with 14 entry points (`from_der`,
+  `from_pem`, `free`, `to_der`, `to_pem`, `verify_signature`,
+  `verify_signature_with_id`, `subject_public_key`, `cri_raw`, `subject_raw`,
+  `attributes_raw`, `extension_request_raw`, `signature_raw`, `key_usage`) plus
+  all nine `GMCRYPTO_X509_KEY_USAGE_*` `uint16_t` bit constants
+  (`0x0001`..`0x0100`, shared with `gmcrypto_x509_certificate_key_usage`).
+  `verify_signature_with_id` uses exact-ID semantics (empty slices and
+  `(NULL, 0)` pass the literal empty signer ID `""`).
+- **PKCS#10 SM2 CSR builder C ABI, C11 example, and smoke coverage** in
+  `gmcrypto-c` (#303): opaque `gmcrypto_x509_csr_builder_t` with 11 entry
+  points (`new`, `new_from_subject_raw`, `free`, `set_subject_attr`,
+  `set_key_usage`, `add_san_dns`, `add_san_ip`, `sign`, `sign_with_id`,
+  `sign_with_rng`, `sign_with_id_and_rng`), six `GMCRYPTO_X509_SUBJECT_*`
+  `uint32_t` attribute constants (`1..=6`), non-consuming `const` builder
+  signing with eager setter validation (leaving the builder intact on error),
+  exact-ID `*_with_id` semantics, standalone C11 walkthrough
+  [`crates/gmcrypto-c/examples/x509_csr.c`](crates/gmcrypto-c/examples/x509_csr.c),
+  and expanded `c_smoke` coverage (`130 → 145` tests).
+
+### Fixed
+
+- **Header-regeneration build-script tracking** in `gmcrypto-c` (#302):
+  added `cargo:rerun-if-changed=src` in `crates/gmcrypto-c/build.rs` so
+  `--features regen-header` always re-runs `cbindgen` when `src/` changes under
+  a warm build cache.
+
 ## [1.20.0] - 2026-11-29
 
 The Rust API additions preserve compatibility with 1.19. The C ABI export
@@ -2876,7 +2918,8 @@ last two in a follow-up pass.
   Comb-table optimization deferred to v0.2.
 - **Variable-time-multiplier CPUs are out of scope.**
 
-[Unreleased]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.20.0...HEAD
+[Unreleased]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.21.0...HEAD
+[1.21.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.20.0...v1.21.0
 [1.20.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.17.0...v1.18.0
