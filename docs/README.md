@@ -91,6 +91,7 @@ Per-cycle charters — scope, forks, and sign-offs recorded for each cycle. The 
 - [v1.18-scope.md](v1.18-scope.md) — v1.18 core-first primitives (`kdf::hkdf_sm3*`, `Sm2PrivateKey::generate`, streaming `Sm2Hasher`/`Sm2Digest` + `sign_digest`/`verify_digest`), internal SM4 SIMD fanout + temp-buffer zeroization, and `gmcrypto-c` doc hygiene (zero C ABI change); Q18.1–Q18.7.
 - [v1.19-scope.md](v1.19-scope.md) — maintainer-approved C ABI scope for HKDF-SM3, SM2 key generation and digest signing, and SM4-CTR, plus Rust-only compressed SEC1 public keys (Q19.1–Q19.6).
 - [v1.20-scope.md](v1.20-scope.md) — v1.20 scope for PKCS#10 SM2 Certificate Signing Requests (`x509::csr`, full round-trip build/sign + parse/verify, `SubjectName`, `extensionRequest` KeyUsage/SAN, Rust-core-first; Q20.1–Q20.6).
+- [v1.21-scope.md](v1.21-scope.md) — v1.21 scope for `gmcrypto-c` C ABI parity: compressed SEC1 public keys (`from`/`to`) and full round-trip PKCS#10 SM2 CSR handle + builder (`131 → 158` symbols, zero `gmcrypto-core` API churn; Q21.1–Q21.6).
 
 ### Design & decomposition
 
