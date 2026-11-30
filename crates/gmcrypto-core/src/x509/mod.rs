@@ -41,7 +41,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! gmcrypto-core = { version = "1.20", features = ["x509"] }
+//! gmcrypto-core = { version = "1.21", features = ["x509"] }
 //! ```
 //!
 //! # Example
