@@ -92,6 +92,12 @@
 #define GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE 65
 
 /*
+ SEC1 compressed-point size for SM2 public keys
+ (`02 || X` or `03 || X` = 33 bytes; v1.21).
+ */
+#define GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE 33
+
+/*
  SM2 private-key scalar size in bytes (32 = 256 bits big-endian).
  */
 #define GMCRYPTO_SM2_SCALAR_SIZE 32
@@ -138,6 +144,54 @@
  TLCP record version minor byte (`0x01`).
  */
 #define GMCRYPTO_TLCP_RECORD_VERSION_MINOR 1
+
+/*
+ X.509 `keyUsage` bit 0: `digitalSignature` (`0x0001`; v1.21).
+
+ Matches bit layout of [`gmcrypto_x509_certificate_key_usage`] and
+ [`gmcrypto_x509_csr_key_usage`].
+ */
+#define GMCRYPTO_X509_KEY_USAGE_DIGITAL_SIGNATURE 1
+
+/*
+ X.509 `keyUsage` bit 1: `nonRepudiation` / `contentCommitment` (`0x0002`; v1.21).
+ */
+#define GMCRYPTO_X509_KEY_USAGE_CONTENT_COMMITMENT 2
+
+/*
+ X.509 `keyUsage` bit 2: `keyEncipherment` (`0x0004`; v1.21).
+ */
+#define GMCRYPTO_X509_KEY_USAGE_KEY_ENCIPHERMENT 4
+
+/*
+ X.509 `keyUsage` bit 3: `dataEncipherment` (`0x0008`; v1.21).
+ */
+#define GMCRYPTO_X509_KEY_USAGE_DATA_ENCIPHERMENT 8
+
+/*
+ X.509 `keyUsage` bit 4: `keyAgreement` (`0x0010`; v1.21).
+ */
+#define GMCRYPTO_X509_KEY_USAGE_KEY_AGREEMENT 16
+
+/*
+ X.509 `keyUsage` bit 5: `keyCertSign` (`0x0020`; v1.21).
+ */
+#define GMCRYPTO_X509_KEY_USAGE_KEY_CERT_SIGN 32
+
+/*
+ X.509 `keyUsage` bit 6: `cRLSign` (`0x0040`; v1.21).
+ */
+#define GMCRYPTO_X509_KEY_USAGE_CRL_SIGN 64
+
+/*
+ X.509 `keyUsage` bit 7: `encipherOnly` (`0x0080`; v1.21).
+ */
+#define GMCRYPTO_X509_KEY_USAGE_ENCIPHER_ONLY 128
+
+/*
+ X.509 `keyUsage` bit 8: `decipherOnly` (`0x0100`; v1.21).
+ */
+#define GMCRYPTO_X509_KEY_USAGE_DECIPHER_ONLY 256
 
 /*
  Opaque handle for a streaming HMAC-SM3 keyed MAC.
@@ -295,6 +349,19 @@ typedef struct gmcrypto_tlcp_record_keys_gcm_t gmcrypto_tlcp_record_keys_gcm_t;
  [`gmcrypto_x509_certificate_free`].
  */
 typedef struct gmcrypto_x509_certificate_t gmcrypto_x509_certificate_t;
+
+/*
+ Opaque handle for a parsed or freshly signed PKCS#10 SM2 Certificate
+ Signing Request (RFC 2986 / GM/T 0015; v1.21).
+
+ Construct via [`gmcrypto_x509_csr_from_der`] or
+ [`gmcrypto_x509_csr_from_pem`] (which perform structural + SPKI validation
+ only, without verifying the self-signature). Verify proof of possession
+ with [`gmcrypto_x509_csr_verify_signature`] or
+ [`gmcrypto_x509_csr_verify_signature_with_id`], and release via
+ [`gmcrypto_x509_csr_free`].
+ */
+typedef struct gmcrypto_x509_csr_t gmcrypto_x509_csr_t;
 
 /*
  C ABI function pointer for caller-supplied RNG. Returns `0` on
@@ -1260,10 +1327,36 @@ gmcrypto_sm2_privkey_t *gmcrypto_sm2_privkey_generate_with_rng(gmcrypto_rng_call
  int gmcrypto_sm2_privkey_to_sec1_be(const gmcrypto_sm2_privkey_t *key, uint8_t *out) ;
 
 /*
+ Construct an SM2 public key from a SEC1 compressed-point byte
+ string (`02 || X` for even Y, `03 || X` for odd Y; 33 bytes =
+ [`GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE`]; v1.21).
+
+ Performs full SEC1 decompression and on-curve validation (`X < p`,
+ quadratic residue check, parity match). Returns `NULL` on null
+ pointer or invalid input (wrong prefix such as `04` or `00`,
+ out-of-range coordinate, non-residue). Caller MUST free via
+ [`gmcrypto_sm2_pubkey_free`].
+
+ Note: [`gmcrypto_sm2_pubkey_new`] remains strictly 65-byte
+ uncompressed; pass 33-byte compressed keys exclusively here.
+ */
+ gmcrypto_sm2_pubkey_t *gmcrypto_sm2_pubkey_from_sec1_compressed(const uint8_t *sec1_compressed) ;
+
+/*
  Export the SM2 public key as a SEC1 uncompressed-point byte
  string (`04 || X || Y`, 65 bytes).
  */
  int gmcrypto_sm2_pubkey_to_sec1_uncompressed(const gmcrypto_sm2_pubkey_t *key, uint8_t *out) ;
+
+/*
+ Export the SM2 public key as a SEC1 compressed-point byte string
+ (`02 || X` for even Y, `03 || X` for odd Y; 33 bytes =
+ [`GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE`]; v1.21).
+
+ Returns [`GMCRYPTO_OK`] on success, or [`GMCRYPTO_ERR`] if `key`
+ or `out` is `NULL`.
+ */
+ int gmcrypto_sm2_pubkey_to_sec1_compressed(const gmcrypto_sm2_pubkey_t *key, uint8_t *out) ;
 
 /*
  Free an SM2 private key. NULL is a no-op. The inner scalar is
@@ -2307,6 +2400,176 @@ int gmcrypto_x509_certificate_basic_constraints(const gmcrypto_x509_certificate_
                                                 int *out_is_ca,
                                                 int *out_has_path_len,
                                                 uint32_t *out_path_len)
+;
+
+/*
+ Strict-DER parse of an RFC 2986 SM2 PKCS#10 CSR (v1.21).
+
+ Validates ASN.1 framing and the embedded SM2 `SubjectPublicKeyInfo`
+ (65-byte uncompressed on-curve point), but does **not** verify the
+ self-signature; call [`gmcrypto_x509_csr_verify_signature`] or
+ [`gmcrypto_x509_csr_verify_signature_with_id`] afterwards. Returns `NULL`
+ on any malformed or out-of-profile input. Caller MUST free via
+ [`gmcrypto_x509_csr_free`].
+ */
+ gmcrypto_x509_csr_t *gmcrypto_x509_csr_from_der(const uint8_t *der, uintptr_t der_len) ;
+
+/*
+ Parse a PEM-armored PKCS#10 SM2 CSR (`-----BEGIN CERTIFICATE REQUEST-----`;
+ v1.21).
+
+ `pem` is a UTF-8 byte slice of length `pem_len` (need not be
+ NUL-terminated). Rejects invalid UTF-8, wrong PEM labels (including legacy
+ `"NEW CERTIFICATE REQUEST"`), and malformed DER with `NULL`. Does **not**
+ verify the self-signature. Caller MUST free via [`gmcrypto_x509_csr_free`].
+ */
+ gmcrypto_x509_csr_t *gmcrypto_x509_csr_from_pem(const uint8_t *pem, uintptr_t pem_len) ;
+
+/*
+ Free a CSR handle. `NULL` is a no-op (v1.21).
+ */
+ void gmcrypto_x509_csr_free(gmcrypto_x509_csr_t *csr) ;
+
+/*
+ Export the exact DER bytes of the CSR (v1.21).
+
+ Copy-out convention: too-small buffer returns [`GMCRYPTO_ERR`] and writes
+ the required byte length to `*out_actual_len` without modifying `out`.
+ */
+
+int gmcrypto_x509_csr_to_der(const gmcrypto_x509_csr_t *csr,
+                             uint8_t *out,
+                             uintptr_t out_capacity,
+                             uintptr_t *out_actual_len)
+;
+
+/*
+ Export the CSR as UTF-8 PEM bytes with the RFC 7468 `"CERTIFICATE REQUEST"`
+ label (v1.21).
+
+ Output is **not** NUL-terminated (matching [`gmcrypto_sm2_privkey_to_pkcs8`]).
+ Copy-out convention as [`gmcrypto_x509_csr_to_der`].
+ */
+
+int gmcrypto_x509_csr_to_pem(const gmcrypto_x509_csr_t *csr,
+                             uint8_t *out_pem,
+                             uintptr_t out_capacity,
+                             uintptr_t *out_actual_len)
+;
+
+/*
+ Verify the CSR's SM2-with-SM3 self-signature over `certificationRequestInfo`
+ against its embedded subject public key using the default SM2 signer ID
+ `"1234567812345678"` (v1.21).
+
+ Returns [`GMCRYPTO_OK`] only on a valid self-signature; [`GMCRYPTO_ERR`] on
+ mismatch or NULL handle.
+ */
+ int gmcrypto_x509_csr_verify_signature(const gmcrypto_x509_csr_t *csr) ;
+
+/*
+ Verify the CSR's SM2-with-SM3 self-signature using an explicit SM2 signer ID
+ (v1.21).
+
+ **Exact-ID semantics (v1.19/v1.21 convention):** passes `id[..id_len]`
+ verbatim. Both `(NULL, 0)` and `(non-null, 0)` verify against the literal
+ empty signer ID `""` — they do **not** select `"1234567812345678"` (use
+ [`gmcrypto_x509_csr_verify_signature`] for the default ID). Passing
+ `(NULL, nonzero)` returns [`GMCRYPTO_ERR`].
+ */
+
+int gmcrypto_x509_csr_verify_signature_with_id(const gmcrypto_x509_csr_t *csr,
+                                               const uint8_t *id,
+                                               uintptr_t id_len)
+;
+
+/*
+ Extract the CSR's subject SM2 public key as a newly allocated handle
+ (v1.21).
+
+ The returned handle is independent of `csr` (remains usable after
+ [`gmcrypto_x509_csr_free`]); caller MUST free via
+ [`gmcrypto_sm2_pubkey_free`]. Returns `NULL` only on NULL `csr`.
+ */
+ gmcrypto_sm2_pubkey_t *gmcrypto_x509_csr_subject_public_key(const gmcrypto_x509_csr_t *csr) ;
+
+/*
+ Copy out the exact wire `CertificationRequestInfo` SEQUENCE TLV bytes (the
+ bytes covered by the self-signature; v1.21). Copy-out convention as
+ [`gmcrypto_x509_csr_to_der`].
+ */
+
+int gmcrypto_x509_csr_cri_raw(const gmcrypto_x509_csr_t *csr,
+                              uint8_t *out,
+                              uintptr_t out_capacity,
+                              uintptr_t *out_actual_len)
+;
+
+/*
+ Copy out the subject `Name` as its full raw DER SEQUENCE TLV (matching
+ [`gmcrypto_x509_certificate_subject_raw`]; v1.21). Copy-out convention as
+ [`gmcrypto_x509_csr_to_der`].
+ */
+
+int gmcrypto_x509_csr_subject_raw(const gmcrypto_x509_csr_t *csr,
+                                  uint8_t *out,
+                                  uintptr_t out_capacity,
+                                  uintptr_t *out_actual_len)
+;
+
+/*
+ Copy out the raw content bytes inside `[0] IMPLICIT Attributes` (v1.21).
+
+ When the CSR has empty attributes (`A0 00`), writes `0` to `*out_actual_len`
+ and returns [`GMCRYPTO_OK`]. Copy-out convention otherwise as
+ [`gmcrypto_x509_csr_to_der`].
+ */
+
+int gmcrypto_x509_csr_attributes_raw(const gmcrypto_x509_csr_t *csr,
+                                     uint8_t *out,
+                                     uintptr_t out_capacity,
+                                     uintptr_t *out_actual_len)
+;
+
+/*
+ Copy out the requested X.509 `Extensions` SEQUENCE TLV extracted from an
+ RFC 2985 `extensionRequest` attribute (`1.2.840.113549.1.9.14`; v1.21).
+
+ **`*out_actual_len == 0` with [`GMCRYPTO_OK`] means `extensionRequest` is
+ absent** (matching [`gmcrypto_x509_certificate_extensions_raw`]). Copy-out
+ convention otherwise as [`gmcrypto_x509_csr_to_der`].
+ */
+
+int gmcrypto_x509_csr_extension_request_raw(const gmcrypto_x509_csr_t *csr,
+                                            uint8_t *out,
+                                            uintptr_t out_capacity,
+                                            uintptr_t *out_actual_len)
+;
+
+/*
+ Copy out the raw DER SM2 signature (`SEQUENCE { r, s }`) carried inside the
+ outer `signature` `BIT STRING` (v1.21). Copy-out convention as
+ [`gmcrypto_x509_csr_to_der`].
+ */
+
+int gmcrypto_x509_csr_signature_raw(const gmcrypto_x509_csr_t *csr,
+                                    uint8_t *out,
+                                    uintptr_t out_capacity,
+                                    uintptr_t *out_actual_len)
+;
+
+/*
+ Read the requested `keyUsage` extension from `extensionRequest` (v1.21).
+
+ Mirrors [`gmcrypto_x509_certificate_key_usage`]: writes `1`/`0` to
+ `*out_present` (absent or malformed → `0`) and the raw bitmask to
+ `*out_bits` (see `GMCRYPTO_X509_KEY_USAGE_*`; `0` when absent). Returns
+ [`GMCRYPTO_ERR`] only on NULL pointer(s).
+ */
+
+int gmcrypto_x509_csr_key_usage(const gmcrypto_x509_csr_t *csr,
+                                int *out_present,
+                                uint16_t *out_bits)
 ;
 
 #endif  /* GMCRYPTO_H_ */
