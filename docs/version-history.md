@@ -22,7 +22,7 @@ only a condensed current-release block — see its `Don't` section.
 **v1.21 — C ABI parity for PKCS#10 CSRs and compressed SEC1 public keys (1.21.0
 release candidate).** `gmcrypto-c` brings the C ABI to full feature parity with
 `gmcrypto-core` 1.20.0 (`131 → 158` exported functions, `+16` constants, `+2`
-opaque handles; `c_smoke` `130 → 145` tests): compressed SEC1 public key
+opaque handles; `c_smoke` `130 → 147` tests): compressed SEC1 public key
 import/export (`GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE`,
 `gmcrypto_sm2_pubkey_{from,to}_sec1_compressed`, while keeping
 `gmcrypto_sm2_pubkey_new` strictly 65-byte uncompressed), the PKCS#10 SM2 CSR
@@ -30,10 +30,14 @@ handle (`gmcrypto_x509_csr_t`, 14 functions + 9 `GMCRYPTO_X509_KEY_USAGE_*`
 constants), and the non-consuming PKCS#10 SM2 CSR builder
 (`gmcrypto_x509_csr_builder_t`, 11 functions + 6 `GMCRYPTO_X509_SUBJECT_*`
 constants, exact-ID `*_with_id` semantics, SysRng and callback-RNG signing),
-plus the standalone C11 example `crates/gmcrypto-c/examples/x509_csr.c` and
-`cargo:rerun-if-changed=src` in `crates/gmcrypto-c/build.rs`. `gmcrypto-core`
-and `gmcrypto-simd` APIs, runtime dependencies, `unsafe_code = "forbid"` in
-`gmcrypto-core`, and MSRV 1.87 stay unchanged. Gate #1 passed at `0ae1eb7`
+plus the standalone C11 example `crates/gmcrypto-c/examples/x509_csr.c`,
+`cargo:rerun-if-changed=src` in `crates/gmcrypto-c/build.rs`, and pre-release
+hardening (#305: raw-pointer write-only C outputs avoiding
+`slice::from_raw_parts_mut` over uninitialized caller storage, strict DER
+`BIT STRING` padding rejection in `KeyUsage`, and CSR parse-boundary +
+`gmcrypto_rng_callback` header/rustdoc contracts). `gmcrypto-core`
+and `gmcrypto-simd` public APIs, runtime dependencies, `unsafe_code = "forbid"` in
+`gmcrypto-core`, and MSRV 1.87 stay unchanged. Gate #1 passed at `6722936`
 against downstream `4299f98` ([evidence](v1.21.0-gate1-evidence.md)). See
 [the v1.21 scope](v1.21-scope.md).
 
