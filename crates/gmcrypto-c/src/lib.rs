@@ -122,7 +122,10 @@ use gmcrypto_core::sm4::{
 use gmcrypto_core::sm4::mode_xts;
 // v1.4 (Q4.10) — X.509-with-SM2 certificate parse + verify, always-on
 // in the C ABI (`x509` enabled unconditionally on the core dep).
-use gmcrypto_core::x509::{Certificate, X509Time};
+// v1.21 — PKCS#10 SM2 CSR handle + builder (`x509::csr`) joins under the same
+// always-on `x509` feature.
+use gmcrypto_core::x509::csr::CertificationRequest;
+use gmcrypto_core::x509::{Certificate, KeyUsage, X509Time};
 use gmcrypto_core::{pem, pkcs8};
 use rand_core::TryRng;
 use zeroize::Zeroize;
@@ -155,6 +158,10 @@ pub const GMCRYPTO_SM4_XTS_KEY_SIZE: usize = 2 * GMCRYPTO_SM4_KEY_SIZE;
 /// SEC1 uncompressed-point size for SM2 public keys
 /// (`04 || X || Y` = 65 bytes).
 pub const GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE: usize = 65;
+
+/// SEC1 compressed-point size for SM2 public keys
+/// (`02 || X` or `03 || X` = 33 bytes; v1.21).
+pub const GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE: usize = 33;
 
 /// SM2 private-key scalar size in bytes (32 = 256 bits big-endian).
 pub const GMCRYPTO_SM2_SCALAR_SIZE: usize = 32;
@@ -2761,6 +2768,36 @@ pub unsafe extern "C" fn gmcrypto_sm2_privkey_to_sec1_be(
     })
 }
 
+/// Construct an SM2 public key from a SEC1 compressed-point byte
+/// string (`02 || X` for even Y, `03 || X` for odd Y; 33 bytes =
+/// [`GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE`]; v1.21).
+///
+/// Performs full SEC1 decompression and on-curve validation (`X < p`,
+/// quadratic residue check, parity match). Returns `NULL` on null
+/// pointer or invalid input (wrong prefix such as `04` or `00`,
+/// out-of-range coordinate, non-residue). Caller MUST free via
+/// [`gmcrypto_sm2_pubkey_free`].
+///
+/// Note: [`gmcrypto_sm2_pubkey_new`] remains strictly 65-byte
+/// uncompressed; pass 33-byte compressed keys exclusively here.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_sm2_pubkey_from_sec1_compressed(
+    sec1_compressed: *const u8,
+) -> *mut gmcrypto_sm2_pubkey_t {
+    let result = std::panic::catch_unwind(|| {
+        // SAFETY: caller guarantees `sec1_compressed` is valid for 33 reads.
+        let bytes = unsafe { try_slice(sec1_compressed, GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE) }?;
+        let key = Sm2PublicKey::from_sec1_compressed(bytes)?;
+        Some(Box::into_raw(Box::new(gmcrypto_sm2_pubkey_t {
+            inner: key,
+        })))
+    });
+    match result {
+        Ok(Some(p)) => p,
+        _ => ptr::null_mut(),
+    }
+}
+
 /// Export the SM2 public key as a SEC1 uncompressed-point byte
 /// string (`04 || X || Y`, 65 bytes).
 #[unsafe(no_mangle)]
@@ -2780,6 +2817,35 @@ pub unsafe extern "C" fn gmcrypto_sm2_pubkey_to_sec1_uncompressed(
         // borrow for the duration of the call.
         let k = unsafe { &*key };
         let bytes = k.inner.to_sec1_uncompressed();
+        o.copy_from_slice(&bytes);
+        GMCRYPTO_OK
+    })
+}
+
+/// Export the SM2 public key as a SEC1 compressed-point byte string
+/// (`02 || X` for even Y, `03 || X` for odd Y; 33 bytes =
+/// [`GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE`]; v1.21).
+///
+/// Returns [`GMCRYPTO_OK`] on success, or [`GMCRYPTO_ERR`] if `key`
+/// or `out` is `NULL`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_sm2_pubkey_to_sec1_compressed(
+    key: *const gmcrypto_sm2_pubkey_t,
+    out: *mut u8,
+) -> c_int {
+    ffi_guard(|| {
+        if key.is_null() {
+            return GMCRYPTO_ERR;
+        }
+        // SAFETY: caller guarantees `out` is valid for 33 writes.
+        let o = match unsafe { try_slice_mut(out, GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE) } {
+            Some(s) => s,
+            None => return GMCRYPTO_ERR,
+        };
+        // SAFETY: `key` is non-null per the check above; shared
+        // borrow for the duration of the call.
+        let k = unsafe { &*key };
+        let bytes = k.inner.to_sec1_compressed();
         o.copy_from_slice(&bytes);
         GMCRYPTO_OK
     })
@@ -5489,6 +5555,417 @@ pub unsafe extern "C" fn gmcrypto_x509_certificate_basic_constraints(
             out_is_ca.write(is_ca);
             out_has_path_len.write(has_pl);
             out_path_len.write(pl);
+        }
+        GMCRYPTO_OK
+    })
+}
+
+// ============================================================
+// PKCS#10 SM2 Certificate Signing Requests (v1.21)
+// ============================================================
+
+/// X.509 `keyUsage` bit 0: `digitalSignature` (`0x0001`; v1.21).
+///
+/// Matches bit layout of [`gmcrypto_x509_certificate_key_usage`] and
+/// [`gmcrypto_x509_csr_key_usage`].
+pub const GMCRYPTO_X509_KEY_USAGE_DIGITAL_SIGNATURE: u16 = 0x0001;
+/// X.509 `keyUsage` bit 1: `nonRepudiation` / `contentCommitment` (`0x0002`; v1.21).
+pub const GMCRYPTO_X509_KEY_USAGE_CONTENT_COMMITMENT: u16 = 0x0002;
+/// X.509 `keyUsage` bit 2: `keyEncipherment` (`0x0004`; v1.21).
+pub const GMCRYPTO_X509_KEY_USAGE_KEY_ENCIPHERMENT: u16 = 0x0004;
+/// X.509 `keyUsage` bit 3: `dataEncipherment` (`0x0008`; v1.21).
+pub const GMCRYPTO_X509_KEY_USAGE_DATA_ENCIPHERMENT: u16 = 0x0008;
+/// X.509 `keyUsage` bit 4: `keyAgreement` (`0x0010`; v1.21).
+pub const GMCRYPTO_X509_KEY_USAGE_KEY_AGREEMENT: u16 = 0x0010;
+/// X.509 `keyUsage` bit 5: `keyCertSign` (`0x0020`; v1.21).
+pub const GMCRYPTO_X509_KEY_USAGE_KEY_CERT_SIGN: u16 = 0x0020;
+/// X.509 `keyUsage` bit 6: `cRLSign` (`0x0040`; v1.21).
+pub const GMCRYPTO_X509_KEY_USAGE_CRL_SIGN: u16 = 0x0040;
+/// X.509 `keyUsage` bit 7: `encipherOnly` (`0x0080`; v1.21).
+pub const GMCRYPTO_X509_KEY_USAGE_ENCIPHER_ONLY: u16 = 0x0080;
+/// X.509 `keyUsage` bit 8: `decipherOnly` (`0x0100`; v1.21).
+pub const GMCRYPTO_X509_KEY_USAGE_DECIPHER_ONLY: u16 = 0x0100;
+
+// Drift guards: C KeyUsage bitmask constants must match gmcrypto-core exactly.
+const _: () =
+    assert!(GMCRYPTO_X509_KEY_USAGE_DIGITAL_SIGNATURE == KeyUsage::DIGITAL_SIGNATURE.bits());
+const _: () =
+    assert!(GMCRYPTO_X509_KEY_USAGE_CONTENT_COMMITMENT == KeyUsage::CONTENT_COMMITMENT.bits());
+const _: () =
+    assert!(GMCRYPTO_X509_KEY_USAGE_KEY_ENCIPHERMENT == KeyUsage::KEY_ENCIPHERMENT.bits());
+const _: () =
+    assert!(GMCRYPTO_X509_KEY_USAGE_DATA_ENCIPHERMENT == KeyUsage::DATA_ENCIPHERMENT.bits());
+const _: () = assert!(GMCRYPTO_X509_KEY_USAGE_KEY_AGREEMENT == KeyUsage::KEY_AGREEMENT.bits());
+const _: () = assert!(GMCRYPTO_X509_KEY_USAGE_KEY_CERT_SIGN == KeyUsage::KEY_CERT_SIGN.bits());
+const _: () = assert!(GMCRYPTO_X509_KEY_USAGE_CRL_SIGN == KeyUsage::CRL_SIGN.bits());
+const _: () = assert!(GMCRYPTO_X509_KEY_USAGE_ENCIPHER_ONLY == KeyUsage::ENCIPHER_ONLY.bits());
+const _: () = assert!(GMCRYPTO_X509_KEY_USAGE_DECIPHER_ONLY == KeyUsage::DECIPHER_ONLY.bits());
+
+/// Opaque handle for a parsed or freshly signed PKCS#10 SM2 Certificate
+/// Signing Request (RFC 2986 / GM/T 0015; v1.21).
+///
+/// Construct via [`gmcrypto_x509_csr_from_der`] or
+/// [`gmcrypto_x509_csr_from_pem`] (which perform structural + SPKI validation
+/// only, without verifying the self-signature). Verify proof of possession
+/// with [`gmcrypto_x509_csr_verify_signature`] or
+/// [`gmcrypto_x509_csr_verify_signature_with_id`], and release via
+/// [`gmcrypto_x509_csr_free`].
+pub struct gmcrypto_x509_csr_t {
+    inner: CertificationRequest,
+}
+
+/// Strict-DER parse of an RFC 2986 SM2 PKCS#10 CSR (v1.21).
+///
+/// Validates ASN.1 framing and the embedded SM2 `SubjectPublicKeyInfo`
+/// (65-byte uncompressed on-curve point), but does **not** verify the
+/// self-signature; call [`gmcrypto_x509_csr_verify_signature`] or
+/// [`gmcrypto_x509_csr_verify_signature_with_id`] afterwards. Returns `NULL`
+/// on any malformed or out-of-profile input. Caller MUST free via
+/// [`gmcrypto_x509_csr_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_from_der(
+    der: *const u8,
+    der_len: usize,
+) -> *mut gmcrypto_x509_csr_t {
+    let result = std::panic::catch_unwind(|| {
+        // SAFETY: caller guarantees `der` is valid for `der_len` reads (or len == 0).
+        let bytes = unsafe { try_slice(der, der_len) }?;
+        let inner = CertificationRequest::from_der(bytes)?;
+        Some(Box::into_raw(Box::new(gmcrypto_x509_csr_t { inner })))
+    });
+    match result {
+        Ok(Some(p)) => p,
+        _ => ptr::null_mut(),
+    }
+}
+
+/// Parse a PEM-armored PKCS#10 SM2 CSR (`-----BEGIN CERTIFICATE REQUEST-----`;
+/// v1.21).
+///
+/// `pem` is a UTF-8 byte slice of length `pem_len` (need not be
+/// NUL-terminated). Rejects invalid UTF-8, wrong PEM labels (including legacy
+/// `"NEW CERTIFICATE REQUEST"`), and malformed DER with `NULL`. Does **not**
+/// verify the self-signature. Caller MUST free via [`gmcrypto_x509_csr_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_from_pem(
+    pem: *const u8,
+    pem_len: usize,
+) -> *mut gmcrypto_x509_csr_t {
+    let result = std::panic::catch_unwind(|| {
+        // SAFETY: caller guarantees `pem` is valid for `pem_len` reads (or len == 0).
+        let bytes = unsafe { try_slice(pem, pem_len) }?;
+        let pem_str = core::str::from_utf8(bytes).ok()?;
+        let inner = CertificationRequest::from_pem(pem_str)?;
+        Some(Box::into_raw(Box::new(gmcrypto_x509_csr_t { inner })))
+    });
+    match result {
+        Ok(Some(p)) => p,
+        _ => ptr::null_mut(),
+    }
+}
+
+/// Free a CSR handle. `NULL` is a no-op (v1.21).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_free(csr: *mut gmcrypto_x509_csr_t) {
+    let _ = std::panic::catch_unwind(|| {
+        if csr.is_null() {
+            return;
+        }
+        // SAFETY: `csr` came from `Box::into_raw` and has not been freed.
+        drop(unsafe { Box::from_raw(csr) });
+    });
+}
+
+/// Shared copy-out body for borrowed-slice CSR accessors (mirrors `x509_copy_out`).
+///
+/// # Safety
+///
+/// Forwarded caller contract — `csr` is a valid handle or NULL; `out` is valid
+/// for `out_capacity` writes; `out_actual_len` is valid for one write.
+unsafe fn csr_copy_out(
+    csr: *const gmcrypto_x509_csr_t,
+    get: impl Fn(&CertificationRequest) -> &[u8] + std::panic::UnwindSafe,
+    out: *mut u8,
+    out_capacity: usize,
+    out_actual_len: *mut usize,
+) -> c_int {
+    ffi_guard(move || {
+        // SAFETY: `csr` is a valid handle or NULL per the caller contract.
+        let Some(csr) = (unsafe { csr.as_ref() }) else {
+            return GMCRYPTO_ERR;
+        };
+        // SAFETY: forwarded caller contract.
+        unsafe { write_output(get(&csr.inner), out, out_capacity, out_actual_len) }
+    })
+}
+
+/// Export the exact DER bytes of the CSR (v1.21).
+///
+/// Copy-out convention: too-small buffer returns [`GMCRYPTO_ERR`] and writes
+/// the required byte length to `*out_actual_len` without modifying `out`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_to_der(
+    csr: *const gmcrypto_x509_csr_t,
+    out: *mut u8,
+    out_capacity: usize,
+    out_actual_len: *mut usize,
+) -> c_int {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        csr_copy_out(
+            csr,
+            CertificationRequest::to_der,
+            out,
+            out_capacity,
+            out_actual_len,
+        )
+    }
+}
+
+/// Export the CSR as UTF-8 PEM bytes with the RFC 7468 `"CERTIFICATE REQUEST"`
+/// label (v1.21).
+///
+/// Output is **not** NUL-terminated (matching [`gmcrypto_sm2_privkey_to_pkcs8`]).
+/// Copy-out convention as [`gmcrypto_x509_csr_to_der`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_to_pem(
+    csr: *const gmcrypto_x509_csr_t,
+    out_pem: *mut u8,
+    out_capacity: usize,
+    out_actual_len: *mut usize,
+) -> c_int {
+    ffi_guard(|| {
+        // SAFETY: `csr` is a valid handle or NULL per the caller contract.
+        let Some(csr) = (unsafe { csr.as_ref() }) else {
+            return GMCRYPTO_ERR;
+        };
+        let pem_str = csr.inner.to_pem();
+        // SAFETY: forwarded caller contract.
+        unsafe { write_output(pem_str.as_bytes(), out_pem, out_capacity, out_actual_len) }
+    })
+}
+
+/// Verify the CSR's SM2-with-SM3 self-signature over `certificationRequestInfo`
+/// against its embedded subject public key using the default SM2 signer ID
+/// `"1234567812345678"` (v1.21).
+///
+/// Returns [`GMCRYPTO_OK`] only on a valid self-signature; [`GMCRYPTO_ERR`] on
+/// mismatch or NULL handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_verify_signature(
+    csr: *const gmcrypto_x509_csr_t,
+) -> c_int {
+    ffi_guard(|| {
+        // SAFETY: `csr` is a valid handle or NULL per the caller contract.
+        let Some(csr) = (unsafe { csr.as_ref() }) else {
+            return GMCRYPTO_ERR;
+        };
+        if csr.inner.verify_signature() {
+            GMCRYPTO_OK
+        } else {
+            GMCRYPTO_ERR
+        }
+    })
+}
+
+/// Verify the CSR's SM2-with-SM3 self-signature using an explicit SM2 signer ID
+/// (v1.21).
+///
+/// **Exact-ID semantics (v1.19/v1.21 convention):** passes `id[..id_len]`
+/// verbatim. Both `(NULL, 0)` and `(non-null, 0)` verify against the literal
+/// empty signer ID `""` — they do **not** select `"1234567812345678"` (use
+/// [`gmcrypto_x509_csr_verify_signature`] for the default ID). Passing
+/// `(NULL, nonzero)` returns [`GMCRYPTO_ERR`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_verify_signature_with_id(
+    csr: *const gmcrypto_x509_csr_t,
+    id: *const u8,
+    id_len: usize,
+) -> c_int {
+    ffi_guard(|| {
+        // SAFETY: `csr` is a valid handle or NULL per the caller contract.
+        let Some(csr) = (unsafe { csr.as_ref() }) else {
+            return GMCRYPTO_ERR;
+        };
+        // SAFETY: caller guarantees `id` is valid for `id_len` reads (or len == 0).
+        let Some(id_bytes) = (unsafe { try_slice(id, id_len) }) else {
+            return GMCRYPTO_ERR;
+        };
+        if csr.inner.verify_signature_with_id(id_bytes) {
+            GMCRYPTO_OK
+        } else {
+            GMCRYPTO_ERR
+        }
+    })
+}
+
+/// Extract the CSR's subject SM2 public key as a newly allocated handle
+/// (v1.21).
+///
+/// The returned handle is independent of `csr` (remains usable after
+/// [`gmcrypto_x509_csr_free`]); caller MUST free via
+/// [`gmcrypto_sm2_pubkey_free`]. Returns `NULL` only on NULL `csr`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_subject_public_key(
+    csr: *const gmcrypto_x509_csr_t,
+) -> *mut gmcrypto_sm2_pubkey_t {
+    let result = std::panic::catch_unwind(|| {
+        // SAFETY: caller guarantees `csr` is a valid handle or NULL.
+        let csr = unsafe { csr.as_ref() }?;
+        Some(Box::into_raw(Box::new(gmcrypto_sm2_pubkey_t {
+            inner: csr.inner.subject_public_key(),
+        })))
+    });
+    match result {
+        Ok(Some(p)) => p,
+        _ => ptr::null_mut(),
+    }
+}
+
+/// Copy out the exact wire `CertificationRequestInfo` SEQUENCE TLV bytes (the
+/// bytes covered by the self-signature; v1.21). Copy-out convention as
+/// [`gmcrypto_x509_csr_to_der`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_cri_raw(
+    csr: *const gmcrypto_x509_csr_t,
+    out: *mut u8,
+    out_capacity: usize,
+    out_actual_len: *mut usize,
+) -> c_int {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        csr_copy_out(
+            csr,
+            CertificationRequest::cri_raw,
+            out,
+            out_capacity,
+            out_actual_len,
+        )
+    }
+}
+
+/// Copy out the subject `Name` as its full raw DER SEQUENCE TLV (matching
+/// [`gmcrypto_x509_certificate_subject_raw`]; v1.21). Copy-out convention as
+/// [`gmcrypto_x509_csr_to_der`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_subject_raw(
+    csr: *const gmcrypto_x509_csr_t,
+    out: *mut u8,
+    out_capacity: usize,
+    out_actual_len: *mut usize,
+) -> c_int {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        csr_copy_out(
+            csr,
+            CertificationRequest::subject_raw,
+            out,
+            out_capacity,
+            out_actual_len,
+        )
+    }
+}
+
+/// Copy out the raw content bytes inside `[0] IMPLICIT Attributes` (v1.21).
+///
+/// When the CSR has empty attributes (`A0 00`), writes `0` to `*out_actual_len`
+/// and returns [`GMCRYPTO_OK`]. Copy-out convention otherwise as
+/// [`gmcrypto_x509_csr_to_der`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_attributes_raw(
+    csr: *const gmcrypto_x509_csr_t,
+    out: *mut u8,
+    out_capacity: usize,
+    out_actual_len: *mut usize,
+) -> c_int {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        csr_copy_out(
+            csr,
+            CertificationRequest::attributes_raw,
+            out,
+            out_capacity,
+            out_actual_len,
+        )
+    }
+}
+
+/// Copy out the requested X.509 `Extensions` SEQUENCE TLV extracted from an
+/// RFC 2985 `extensionRequest` attribute (`1.2.840.113549.1.9.14`; v1.21).
+///
+/// **`*out_actual_len == 0` with [`GMCRYPTO_OK`] means `extensionRequest` is
+/// absent** (matching [`gmcrypto_x509_certificate_extensions_raw`]). Copy-out
+/// convention otherwise as [`gmcrypto_x509_csr_to_der`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_extension_request_raw(
+    csr: *const gmcrypto_x509_csr_t,
+    out: *mut u8,
+    out_capacity: usize,
+    out_actual_len: *mut usize,
+) -> c_int {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        csr_copy_out(
+            csr,
+            |c| c.extension_request_raw().unwrap_or(&[]),
+            out,
+            out_capacity,
+            out_actual_len,
+        )
+    }
+}
+
+/// Copy out the raw DER SM2 signature (`SEQUENCE { r, s }`) carried inside the
+/// outer `signature` `BIT STRING` (v1.21). Copy-out convention as
+/// [`gmcrypto_x509_csr_to_der`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_signature_raw(
+    csr: *const gmcrypto_x509_csr_t,
+    out: *mut u8,
+    out_capacity: usize,
+    out_actual_len: *mut usize,
+) -> c_int {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        csr_copy_out(
+            csr,
+            CertificationRequest::signature_raw,
+            out,
+            out_capacity,
+            out_actual_len,
+        )
+    }
+}
+
+/// Read the requested `keyUsage` extension from `extensionRequest` (v1.21).
+///
+/// Mirrors [`gmcrypto_x509_certificate_key_usage`]: writes `1`/`0` to
+/// `*out_present` (absent or malformed → `0`) and the raw bitmask to
+/// `*out_bits` (see `GMCRYPTO_X509_KEY_USAGE_*`; `0` when absent). Returns
+/// [`GMCRYPTO_ERR`] only on NULL pointer(s).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmcrypto_x509_csr_key_usage(
+    csr: *const gmcrypto_x509_csr_t,
+    out_present: *mut c_int,
+    out_bits: *mut u16,
+) -> c_int {
+    ffi_guard(|| {
+        let (Some(csr), false, false) = (
+            // SAFETY: `csr` is a valid handle or NULL per the caller contract.
+            unsafe { csr.as_ref() },
+            out_present.is_null(),
+            out_bits.is_null(),
+        ) else {
+            return GMCRYPTO_ERR;
+        };
+        let (present, bits) = match csr.inner.key_usage() {
+            Some(ku) => (1, ku.bits()),
+            None => (0, 0),
+        };
+        // SAFETY: both out pointers checked non-null.
+        unsafe {
+            out_present.write(present);
+            out_bits.write(bits);
         }
         GMCRYPTO_OK
     })

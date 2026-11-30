@@ -6464,3 +6464,659 @@ mod tlcp_v1_9 {
         unsafe { gmcrypto_x509_certificate_free(int) };
     }
 }
+
+// =========================================================================
+// v1.21 — Compressed SEC1 SM2 public keys + PKCS#10 CSR handle C ABI tests
+// =========================================================================
+
+mod sec1_compressed_c_abi {
+    use super::*;
+    use gmcrypto_c::*;
+    use gmcrypto_core::sm2::{Sm2PrivateKey, Sm2PublicKey};
+
+    #[test]
+    fn compressed_sec1_round_trip_g_and_neg_g() {
+        // Scalar d = 2 → 2G, d = n - 2 → -2G (both valid SM2 signing keys in [1, n - 2],
+        // same X coordinate and opposite Y parity); also test G and -G directly via SEC1.
+        let d_two = [
+            0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 2,
+        ];
+        // SM2 curve order n - 2:
+        // n = FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFF7203DF6B21C6052B53BBF40939D54123
+        let d_neg_two = hex!("FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFF7203DF6B21C6052B53BBF40939D54121");
+
+        let sk_g = Sm2PrivateKey::from_bytes_be(&d_two).expect("d = 2");
+        let sk_ng = Sm2PrivateKey::from_bytes_be(&d_neg_two).expect("d = n - 2");
+        let pk_g_core = sk_g.public_key();
+        let pk_ng_core = sk_ng.public_key();
+
+        let pk_g = unsafe { gmcrypto_sm2_pubkey_new(pk_g_core.to_sec1_uncompressed().as_ptr()) };
+        let pk_ng = unsafe { gmcrypto_sm2_pubkey_new(pk_ng_core.to_sec1_uncompressed().as_ptr()) };
+        assert!(!pk_g.is_null());
+        assert!(!pk_ng.is_null());
+
+        let mut comp_g = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
+        let mut comp_ng = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_compressed(pk_g, comp_g.as_mut_ptr()) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_compressed(pk_ng, comp_ng.as_mut_ptr()) },
+            GMCRYPTO_OK
+        );
+
+        assert_eq!(comp_g, pk_g_core.to_sec1_compressed());
+        assert_eq!(comp_ng, pk_ng_core.to_sec1_compressed());
+        // 2G and -2G share X and have opposite parity prefixes (0x02 vs 0x03).
+        assert_eq!(&comp_g[1..], &comp_ng[1..]);
+        assert_eq!(comp_g[0] ^ comp_ng[0], 0x01);
+
+        // Also pin generator G (d = 1) and -G (flipped parity prefix).
+        let d_one = [
+            0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 1,
+        ];
+        let g_comp = Sm2PrivateKey::from_bytes_be(&d_one)
+            .unwrap()
+            .public_key()
+            .to_sec1_compressed();
+        let mut neg_g_comp = g_comp;
+        neg_g_comp[0] ^= 0x01;
+        let h_g = unsafe { gmcrypto_sm2_pubkey_from_sec1_compressed(g_comp.as_ptr()) };
+        let h_neg_g = unsafe { gmcrypto_sm2_pubkey_from_sec1_compressed(neg_g_comp.as_ptr()) };
+        assert!(!h_g.is_null());
+        assert!(!h_neg_g.is_null());
+        let mut g_rt = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
+        let mut neg_g_rt = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_compressed(h_g, g_rt.as_mut_ptr()) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_compressed(h_neg_g, neg_g_rt.as_mut_ptr()) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(g_rt, g_comp);
+        assert_eq!(neg_g_rt, neg_g_comp);
+        unsafe {
+            gmcrypto_sm2_pubkey_free(h_g);
+            gmcrypto_sm2_pubkey_free(h_neg_g);
+        }
+
+        // Round-trip both compressed encodings back through C and compare uncompressed.
+        let dec_g = unsafe { gmcrypto_sm2_pubkey_from_sec1_compressed(comp_g.as_ptr()) };
+        let dec_ng = unsafe { gmcrypto_sm2_pubkey_from_sec1_compressed(comp_ng.as_ptr()) };
+        assert!(!dec_g.is_null());
+        assert!(!dec_ng.is_null());
+
+        let mut uncomp_g = [0u8; GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE];
+        let mut uncomp_ng = [0u8; GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE];
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_uncompressed(dec_g, uncomp_g.as_mut_ptr()) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_uncompressed(dec_ng, uncomp_ng.as_mut_ptr()) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(uncomp_g, pk_g_core.to_sec1_uncompressed());
+        assert_eq!(uncomp_ng, pk_ng_core.to_sec1_uncompressed());
+
+        unsafe {
+            gmcrypto_sm2_pubkey_free(pk_g);
+            gmcrypto_sm2_pubkey_free(pk_ng);
+            gmcrypto_sm2_pubkey_free(dec_g);
+            gmcrypto_sm2_pubkey_free(dec_ng);
+        }
+    }
+
+    #[test]
+    fn compressed_sec1_generated_key_verifies_signature() {
+        // Generated key round-trips compressed form and verifies an SM2 signature.
+        let gen_sk = gmcrypto_sm2_privkey_generate();
+        assert!(!gen_sk.is_null());
+        let gen_pk = unsafe { gmcrypto_sm2_privkey_public_key(gen_sk) };
+        assert!(!gen_pk.is_null());
+        let mut gen_comp = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_compressed(gen_pk, gen_comp.as_mut_ptr()) },
+            GMCRYPTO_OK
+        );
+        let gen_pk2 = unsafe { gmcrypto_sm2_pubkey_from_sec1_compressed(gen_comp.as_ptr()) };
+        assert!(!gen_pk2.is_null());
+
+        let msg = b"v1.21 compressed SEC1 signature check";
+        let mut sig = [0u8; 80];
+        let mut sig_len = 0usize;
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm2_sign(
+                    gen_sk,
+                    ptr::null(),
+                    0,
+                    msg.as_ptr(),
+                    msg.len(),
+                    sig.as_mut_ptr(),
+                    sig.len(),
+                    &mut sig_len,
+                )
+            },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm2_verify(
+                    gen_pk2,
+                    ptr::null(),
+                    0,
+                    msg.as_ptr(),
+                    msg.len(),
+                    sig.as_ptr(),
+                    sig_len,
+                )
+            },
+            GMCRYPTO_OK
+        );
+
+        unsafe {
+            gmcrypto_sm2_pubkey_free(gen_pk);
+            gmcrypto_sm2_pubkey_free(gen_pk2);
+            gmcrypto_sm2_privkey_free(gen_sk);
+        }
+    }
+
+    #[test]
+    fn compressed_sec1_rejects_invalid_and_preserves_uncompressed_new() {
+        // NULL pointers.
+        assert!(unsafe { gmcrypto_sm2_pubkey_from_sec1_compressed(ptr::null()) }.is_null());
+        let mut buf33 = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_compressed(ptr::null(), buf33.as_mut_ptr()) },
+            GMCRYPTO_ERR
+        );
+
+        let d_one = [
+            0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 1,
+        ];
+        let pk_core = Sm2PrivateKey::from_bytes_be(&d_one).unwrap().public_key();
+        let valid_comp = pk_core.to_sec1_compressed();
+        let pk = unsafe { gmcrypto_sm2_pubkey_from_sec1_compressed(valid_comp.as_ptr()) };
+        assert!(!pk.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_compressed(pk, ptr::null_mut()) },
+            GMCRYPTO_ERR
+        );
+
+        // Wrong prefix tags (0x00, 0x04, 0x06, 0x07, 0xFF).
+        for bad_tag in [0x00u8, 0x04, 0x06, 0x07, 0xFF] {
+            let mut bad = valid_comp;
+            bad[0] = bad_tag;
+            assert!(
+                unsafe { gmcrypto_sm2_pubkey_from_sec1_compressed(bad.as_ptr()) }.is_null(),
+                "prefix 0x{bad_tag:02X} must be rejected"
+            );
+        }
+
+        // X >= p (all 0xFF).
+        let mut x_ge_p = [0xFFu8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
+        x_ge_p[0] = 0x02;
+        assert!(unsafe { gmcrypto_sm2_pubkey_from_sec1_compressed(x_ge_p.as_ptr()) }.is_null());
+
+        // Find a definite non-residue X via core oracle and verify C rejects it.
+        let mut non_res = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
+        non_res[0] = 0x02;
+        let mut found_non_res = false;
+        for byte in 0u8..=255 {
+            non_res[32] = byte;
+            if Sm2PublicKey::from_sec1_compressed(&non_res).is_none() {
+                assert!(
+                    unsafe { gmcrypto_sm2_pubkey_from_sec1_compressed(non_res.as_ptr()) }.is_null()
+                );
+                found_non_res = true;
+                break;
+            }
+        }
+        assert!(found_non_res, "must exercise a quadratic non-residue X");
+
+        // Legacy `gmcrypto_sm2_pubkey_new` remains strictly 65-byte uncompressed (0x04).
+        let mut padded_comp = [0u8; GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE];
+        padded_comp[..GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE].copy_from_slice(&valid_comp);
+        assert!(unsafe { gmcrypto_sm2_pubkey_new(padded_comp.as_ptr()) }.is_null());
+
+        unsafe { gmcrypto_sm2_pubkey_free(pk) };
+    }
+}
+
+mod x509_csr_c_abi {
+    use super::*;
+    use gmcrypto_c::*;
+    use gmcrypto_core::sm2::Sm2PrivateKey;
+    use gmcrypto_core::x509::csr::{CertificationRequest, CsrBuilder, SubjectName};
+
+    const OPENSSL_4_1_0_EXT_CSR_PEM: &[u8] = b"\
+-----BEGIN CERTIFICATE REQUEST-----\n\
+MIIBkTCCATgCAQAwbjELMAkGA1UEBhMCQ04xEDAOBgNVBAgMB0JlaWppbmcxEDAO\n\
+BgNVBAcMB0hhaWRpYW4xEzARBgNVBAoMCk9wZW5TU0xLQVQxDDAKBgNVBAsMA1BL\n\
+STEYMBYGA1UEAwwPa2F0LmV4YW1wbGUuY29tMFkwEwYHKoZIzj0CAQYIKoEcz1UB\n\
+gi0DQgAETv+KcvuQG5dEbTKQmbVZh49eREXjoO1G1+SnvGwe03gjjJPOOq6b6oh2\n\
+K5k6BisvhMguV+TBivy7KQ2iYy5u4KBoMGYGCSqGSIb3DQEJDjFZMFcwDgYDVR0P\n\
+AQH/BAQDAgOoMEUGA1UdEQQ+MDyCD2thdC5leGFtcGxlLmNvbYIRKi5rYXQuZXhh\n\
+bXBsZS5jb22HBMAAAiqHEAAAAAAAAAAAAAAAAAAAAAEwCgYIKoEcz1UBg3UDRwAw\n\
+RAIgH9q1e1CgbtakVpTyvDTDTDH6ckn7FoByTCra54+GZ8oCIGiQGYJ70tFqrj2q\n\
+zIeUkUqsSsH/UGVJXpoesqCGsyoW\n\
+-----END CERTIFICATE REQUEST-----\n";
+
+    const GMSSL_3_2_0_BARE_CSR_PEM: &[u8] = b"\
+-----BEGIN CERTIFICATE REQUEST-----\n\
+MIIBHzCBxgIBADBkMQswCQYDVQQGEwJDTjEQMA4GA1UECBMHQmVpamluZzEQMA4G\n\
+A1UEBxMHSGFpZGlhbjENMAsGA1UEChMEQWNtZTEMMAoGA1UECxMDRW5nMRQwEgYD\n\
+VQQDEwtleGFtcGxlLmNvbTBZMBMGByqGSM49AgEGCCqBHM9VAYItA0IABF9IVjd3\n\
+92QCei42s9n6qpyohYuKPXN9E7ntf4AfMTet/DWaLkBqW/1Pu0WW9A75m0p4VMT6\n\
+y49t2HiNnw6TjoKgADAKBggqgRzPVQGDdQNIADBFAiB95O12VGt8GHjI1Hs/bcMm\n\
+n4j9398Xuwp4mvdA4wQjLAIhAPxldeX2Y5U2271d6RZY3lVSeoqbfbXcNniBTLPQ\n\
+JVR2\n\
+-----END CERTIFICATE REQUEST-----\n";
+
+    unsafe fn copy_out(
+        f: unsafe extern "C" fn(
+            *const gmcrypto_x509_csr_t,
+            *mut u8,
+            usize,
+            *mut usize,
+        ) -> core::ffi::c_int,
+        csr: *const gmcrypto_x509_csr_t,
+    ) -> Vec<u8> {
+        let mut need = 0usize;
+        let rc = unsafe { f(csr, ptr::null_mut(), 0, &mut need) };
+        if need == 0 {
+            assert_eq!(rc, GMCRYPTO_OK);
+            return Vec::new();
+        }
+        assert_eq!(rc, GMCRYPTO_ERR);
+        // Short buffer (need - 1) must leave sentinel bytes untouched.
+        let mut short = vec![0xAAu8; need - 1];
+        let mut need2 = 0usize;
+        assert_eq!(
+            unsafe { f(csr, short.as_mut_ptr(), short.len(), &mut need2) },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(need2, need);
+        assert!(short.iter().all(|&b| b == 0xAA));
+
+        let mut buf = vec![0u8; need];
+        let mut actual = 0usize;
+        assert_eq!(
+            unsafe { f(csr, buf.as_mut_ptr(), buf.len(), &mut actual) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(actual, need);
+        buf
+    }
+
+    #[test]
+    fn openssl_4_1_0_kat_parse_verify_and_accessors() {
+        let core_csr = CertificationRequest::from_pem(
+            core::str::from_utf8(OPENSSL_4_1_0_EXT_CSR_PEM).unwrap(),
+        )
+        .expect("core parse OpenSSL KAT");
+
+        let csr = unsafe {
+            gmcrypto_x509_csr_from_pem(
+                OPENSSL_4_1_0_EXT_CSR_PEM.as_ptr(),
+                OPENSSL_4_1_0_EXT_CSR_PEM.len(),
+            )
+        };
+        assert!(!csr.is_null());
+
+        // Self-signature verifies under default ID and rejects wrong ID.
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(csr) },
+            GMCRYPTO_OK
+        );
+        let wrong_id = b"wrong-sm2-id";
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_verify_signature_with_id(csr, wrong_id.as_ptr(), wrong_id.len())
+            },
+            GMCRYPTO_ERR
+        );
+
+        // to_der / to_pem round-trip byte-identically with core.
+        let der = unsafe { copy_out(gmcrypto_x509_csr_to_der, csr) };
+        assert_eq!(der.as_slice(), core_csr.to_der());
+        let pem = unsafe { copy_out(gmcrypto_x509_csr_to_pem, csr) };
+        assert_eq!(pem.as_slice(), core_csr.to_pem().as_bytes());
+
+        // Re-parse from DER matches identically.
+        let csr_from_der = unsafe { gmcrypto_x509_csr_from_der(der.as_ptr(), der.len()) };
+        assert!(!csr_from_der.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(csr_from_der) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { copy_out(gmcrypto_x509_csr_to_der, csr_from_der) },
+            der
+        );
+
+        // Raw byte accessors match gmcrypto-core byte-for-byte.
+        assert_eq!(
+            unsafe { copy_out(gmcrypto_x509_csr_cri_raw, csr) }.as_slice(),
+            core_csr.cri_raw()
+        );
+        assert_eq!(
+            unsafe { copy_out(gmcrypto_x509_csr_subject_raw, csr) }.as_slice(),
+            core_csr.subject_raw()
+        );
+        let attrs = unsafe { copy_out(gmcrypto_x509_csr_attributes_raw, csr) };
+        assert_ne!(attrs, []);
+        assert_eq!(attrs.as_slice(), core_csr.attributes_raw());
+        let ext_req = unsafe { copy_out(gmcrypto_x509_csr_extension_request_raw, csr) };
+        assert_eq!(
+            ext_req.as_slice(),
+            core_csr.extension_request_raw().expect("ext_req present")
+        );
+        assert_eq!(
+            unsafe { copy_out(gmcrypto_x509_csr_signature_raw, csr) }.as_slice(),
+            core_csr.signature_raw()
+        );
+
+        // keyUsage matches exported bitmask constants.
+        let mut present = -1;
+        let mut bits = 0u16;
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_key_usage(csr, &mut present, &mut bits) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(present, 1);
+        assert_eq!(
+            bits,
+            GMCRYPTO_X509_KEY_USAGE_DIGITAL_SIGNATURE
+                | GMCRYPTO_X509_KEY_USAGE_KEY_ENCIPHERMENT
+                | GMCRYPTO_X509_KEY_USAGE_KEY_AGREEMENT
+        );
+
+        // Extracted subject public key is independent of CSR handle lifetime.
+        let pk = unsafe { gmcrypto_x509_csr_subject_public_key(csr) };
+        assert!(!pk.is_null());
+        unsafe { gmcrypto_x509_csr_free(csr) };
+        unsafe { gmcrypto_x509_csr_free(csr_from_der) };
+
+        let mut uncomp = [0u8; GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE];
+        let mut comp = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_uncompressed(pk, uncomp.as_mut_ptr()) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_compressed(pk, comp.as_mut_ptr()) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(uncomp, core_csr.subject_public_key().to_sec1_uncompressed());
+        assert_eq!(comp, core_csr.subject_public_key().to_sec1_compressed());
+        unsafe { gmcrypto_sm2_pubkey_free(pk) };
+    }
+
+    #[test]
+    fn gmssl_3_2_0_bare_kat_absent_attributes_and_extensions() {
+        let csr = unsafe {
+            gmcrypto_x509_csr_from_pem(
+                GMSSL_3_2_0_BARE_CSR_PEM.as_ptr(),
+                GMSSL_3_2_0_BARE_CSR_PEM.len(),
+            )
+        };
+        assert!(!csr.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(csr) },
+            GMCRYPTO_OK
+        );
+
+        // Empty attributes and absent extensionRequest report len 0 + GMCRYPTO_OK.
+        let attrs = unsafe { copy_out(gmcrypto_x509_csr_attributes_raw, csr) };
+        assert_eq!(attrs, []);
+        let ext_req = unsafe { copy_out(gmcrypto_x509_csr_extension_request_raw, csr) };
+        assert_eq!(ext_req, []);
+
+        let mut present = -1;
+        let mut bits = 0xFFFFu16;
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_key_usage(csr, &mut present, &mut bits) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(present, 0);
+        assert_eq!(bits, 0);
+
+        unsafe { gmcrypto_x509_csr_free(csr) };
+    }
+
+    #[test]
+    fn verify_signature_with_id_exact_empty_id_semantics() {
+        let mut rng = getrandom::SysRng;
+        let sk = Sm2PrivateKey::generate(&mut rng).expect("gen key");
+        let builder = CsrBuilder::new(SubjectName::new().common_name("id-test.example.com"));
+
+        // 1. Default-ID CSR.
+        let csr_def = builder.sign(&sk, &mut rng).expect("sign default");
+        let h_def = unsafe {
+            gmcrypto_x509_csr_from_der(csr_def.to_der().as_ptr(), csr_def.to_der().len())
+        };
+        assert!(!h_def.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(h_def) },
+            GMCRYPTO_OK
+        );
+        let default_id = b"1234567812345678";
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_verify_signature_with_id(
+                    h_def,
+                    default_id.as_ptr(),
+                    default_id.len(),
+                )
+            },
+            GMCRYPTO_OK
+        );
+        // Q21.4: (NULL, 0) and (non-null, 0) test literal empty ID "", NOT default ID.
+        let dummy = [0u8; 1];
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature_with_id(h_def, ptr::null(), 0) },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature_with_id(h_def, dummy.as_ptr(), 0) },
+            GMCRYPTO_ERR
+        );
+
+        // 2. Literal empty-ID CSR.
+        let csr_empty = builder
+            .sign_with_id(&sk, b"", &mut rng)
+            .expect("sign empty id");
+        let h_empty = unsafe {
+            gmcrypto_x509_csr_from_der(csr_empty.to_der().as_ptr(), csr_empty.to_der().len())
+        };
+        assert!(!h_empty.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(h_empty) },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature_with_id(h_empty, ptr::null(), 0) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature_with_id(h_empty, dummy.as_ptr(), 0) },
+            GMCRYPTO_OK
+        );
+
+        // 3. Custom signer-ID CSR.
+        let custom_id = b"custom-sm2-signer-id";
+        let csr_custom = builder
+            .sign_with_id(&sk, custom_id, &mut rng)
+            .expect("sign custom id");
+        let h_custom = unsafe {
+            gmcrypto_x509_csr_from_der(csr_custom.to_der().as_ptr(), csr_custom.to_der().len())
+        };
+        assert!(!h_custom.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(h_custom) },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_verify_signature_with_id(
+                    h_custom,
+                    custom_id.as_ptr(),
+                    custom_id.len(),
+                )
+            },
+            GMCRYPTO_OK
+        );
+        // NULL with non-zero length and over-length (> 8191 bytes) IDs both fail.
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature_with_id(h_custom, ptr::null(), 5) },
+            GMCRYPTO_ERR
+        );
+        let too_long = vec![b'a'; 8192];
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_verify_signature_with_id(
+                    h_custom,
+                    too_long.as_ptr(),
+                    too_long.len(),
+                )
+            },
+            GMCRYPTO_ERR
+        );
+
+        unsafe {
+            gmcrypto_x509_csr_free(h_def);
+            gmcrypto_x509_csr_free(h_empty);
+            gmcrypto_x509_csr_free(h_custom);
+        }
+    }
+
+    #[test]
+    fn csr_tamper_and_malformed_rejections() {
+        let core_csr =
+            CertificationRequest::from_pem(core::str::from_utf8(GMSSL_3_2_0_BARE_CSR_PEM).unwrap())
+                .unwrap();
+
+        // Flip last byte of DER (inside signature): parses structurally, fails verify.
+        let mut tampered_sig = core_csr.to_der().to_vec();
+        *tampered_sig.last_mut().unwrap() ^= 0x01;
+        let h_bad_sig =
+            unsafe { gmcrypto_x509_csr_from_der(tampered_sig.as_ptr(), tampered_sig.len()) };
+        assert!(!h_bad_sig.is_null(), "parse must not verify signature");
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(h_bad_sig) },
+            GMCRYPTO_ERR
+        );
+        unsafe { gmcrypto_x509_csr_free(h_bad_sig) };
+
+        // Flip a subject ASCII byte inside CertificationRequestInfo: parses, fails verify.
+        let mut tampered_cri = core_csr.to_der().to_vec();
+        let pos = tampered_cri
+            .windows(b"Acme".len())
+            .position(|w| w == b"Acme")
+            .expect("locate Acme in CSR DER");
+        tampered_cri[pos] = b'B';
+        let h_bad_cri =
+            unsafe { gmcrypto_x509_csr_from_der(tampered_cri.as_ptr(), tampered_cri.len()) };
+        assert!(!h_bad_cri.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(h_bad_cri) },
+            GMCRYPTO_ERR
+        );
+        unsafe { gmcrypto_x509_csr_free(h_bad_cri) };
+
+        // Trailing byte after valid DER rejected at parse.
+        let mut trailing = core_csr.to_der().to_vec();
+        trailing.push(0x00);
+        assert!(unsafe { gmcrypto_x509_csr_from_der(trailing.as_ptr(), trailing.len()) }.is_null());
+
+        // Empty DER, NULL/nonzero DER, invalid UTF-8 PEM, wrong PEM label.
+        assert!(unsafe { gmcrypto_x509_csr_from_der(ptr::null(), 0) }.is_null());
+        assert!(unsafe { gmcrypto_x509_csr_from_der(ptr::null(), 10) }.is_null());
+        assert!(unsafe { gmcrypto_x509_csr_from_pem(ptr::null(), 0) }.is_null());
+        assert!(unsafe { gmcrypto_x509_csr_from_pem(ptr::null(), 10) }.is_null());
+        let bad_utf8 = [0xFFu8, 0xFE, 0x00];
+        assert!(unsafe { gmcrypto_x509_csr_from_pem(bad_utf8.as_ptr(), bad_utf8.len()) }.is_null());
+        let legacy_pem = String::from_utf8(GMSSL_3_2_0_BARE_CSR_PEM.to_vec())
+            .unwrap()
+            .replace("CERTIFICATE REQUEST", "NEW CERTIFICATE REQUEST");
+        assert!(
+            unsafe { gmcrypto_x509_csr_from_pem(legacy_pem.as_ptr(), legacy_pem.len()) }.is_null()
+        );
+    }
+
+    #[test]
+    fn csr_null_argument_rejections() {
+        // NULL handle rejections on every accessor + free(NULL) no-op.
+        unsafe { gmcrypto_x509_csr_free(ptr::null_mut()) };
+        let mut out = [0u8; 16];
+        let mut actual = 0usize;
+        let mut present = 0;
+        let mut bits = 0u16;
+        assert!(unsafe { gmcrypto_x509_csr_subject_public_key(ptr::null()) }.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(ptr::null()) },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature_with_id(ptr::null(), ptr::null(), 0) },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_key_usage(ptr::null(), &mut present, &mut bits) },
+            GMCRYPTO_ERR
+        );
+
+        let copy_fns: [unsafe extern "C" fn(
+            *const gmcrypto_x509_csr_t,
+            *mut u8,
+            usize,
+            *mut usize,
+        ) -> core::ffi::c_int; 7] = [
+            gmcrypto_x509_csr_to_der,
+            gmcrypto_x509_csr_to_pem,
+            gmcrypto_x509_csr_cri_raw,
+            gmcrypto_x509_csr_subject_raw,
+            gmcrypto_x509_csr_attributes_raw,
+            gmcrypto_x509_csr_extension_request_raw,
+            gmcrypto_x509_csr_signature_raw,
+        ];
+        for f in copy_fns {
+            assert_eq!(
+                unsafe { f(ptr::null(), out.as_mut_ptr(), out.len(), &mut actual) },
+                GMCRYPTO_ERR
+            );
+        }
+
+        // Valid handle with NULL out pointers → ERR.
+        let valid = unsafe {
+            gmcrypto_x509_csr_from_pem(
+                GMSSL_3_2_0_BARE_CSR_PEM.as_ptr(),
+                GMSSL_3_2_0_BARE_CSR_PEM.len(),
+            )
+        };
+        assert!(!valid.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_key_usage(valid, ptr::null_mut(), &mut bits) },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_key_usage(valid, &mut present, ptr::null_mut()) },
+            GMCRYPTO_ERR
+        );
+        for f in copy_fns {
+            assert_eq!(
+                unsafe { f(valid, out.as_mut_ptr(), out.len(), ptr::null_mut()) },
+                GMCRYPTO_ERR
+            );
+        }
+        unsafe { gmcrypto_x509_csr_free(valid) };
+    }
+}

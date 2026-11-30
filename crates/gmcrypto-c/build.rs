@@ -13,6 +13,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=cbindgen.toml");
+    println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-env-changed=GMCRYPTO_C_REGEN_HEADER");
 
     let regen_via_feature = cfg!(feature = "regen-header");
