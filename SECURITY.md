@@ -376,7 +376,7 @@ PKCS#10 SM2 CSRs) add NO dudect target** (`docs/v1.21-scope.md` Q21.1–Q21.6):
 - Compressed SEC1 import/export and CSR parsing/verification operate strictly on
   public inputs; CSR signing delegates the sole secret-key operation to
   `sm2::sign_with_id` (already gated by `ct_sign` and `ct_sign_k_class`), with
-  `c_smoke` (`145` tests) and `fuzz_pkcs10_csr` / `fuzz_sm2_pubkey_sec1` /
+  `c_smoke` (`147` tests) and `fuzz_pkcs10_csr` / `fuzz_sm2_pubkey_sec1` /
   `fuzz_c_abi` covering the C boundary and parsers.
 
 **Cfg-gated on `sm2-key-exchange` (1):**

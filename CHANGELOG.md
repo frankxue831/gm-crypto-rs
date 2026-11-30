@@ -38,7 +38,7 @@ runtime dependencies, `unsafe_code = "forbid"` in `gmcrypto-core`, and the Rust
   signing with eager setter validation (leaving the builder intact on error),
   exact-ID `*_with_id` semantics, standalone C11 walkthrough
   [`crates/gmcrypto-c/examples/x509_csr.c`](crates/gmcrypto-c/examples/x509_csr.c),
-  and expanded `c_smoke` coverage (`130 → 145` tests).
+  and expanded `c_smoke` coverage (`130 → 147` tests).
 
 ### Fixed
 
@@ -46,6 +46,27 @@ runtime dependencies, `unsafe_code = "forbid"` in `gmcrypto-core`, and the Rust
   added `cargo:rerun-if-changed=src` in `crates/gmcrypto-c/build.rs` so
   `--features regen-header` always re-runs `cbindgen` when `src/` changes under
   a warm build cache.
+- **Raw-pointer C output writes across `gmcrypto-c`** (pre-release FFI
+  hardening): replaced write-only `slice::from_raw_parts_mut` construction in
+  `write_output`, fixed-size exports (including compressed/uncompressed SEC1,
+  SM3/HMAC/HKDF, SM4-GCM tags, SM2 scalar/hasher/KX), and staged
+  KDF/SM4-CTR/TLCP write-only paths with direct raw-pointer writes
+  (`ptr::copy_nonoverlapping` after null/capacity validation), avoiding Rust
+  1.87 uninitialized-memory UB on C `malloc`/stack buffers while preserving
+  in-place SM4 block and XTS multi-sector semantics.
+- **Strict DER `BIT STRING` padding check for `KeyUsage`** in `gmcrypto-core`:
+  enforced ITU-T X.690 §8.6.2.3 (empty bit string requires `unused == 0`) and
+  §11.2.1 (unused trailing padding bits must be zero) in
+  `asn1::reader::read_bit_string` and bounded `KeyUsage::parse` extraction to
+  `bit_len`, so non-zero padding bits are rejected (`None` / `out_present = 0`)
+  on both certificates and PKCS#10 CSRs.
+- **CSR parse-boundary and RNG-callback documentation** in `gmcrypto-c`
+  (`include/gmcrypto.h`) and `gmcrypto-core`: documented the exact parse-time
+  validation boundaries for CSR DER/PEM and raw accessors (outer `subject`
+  `SEQUENCE`, outer `signature` `BIT STRING` vs `verify_signature*` decoding
+  and verification) and emitted the complete `gmcrypto_rng_callback` CSPRNG,
+  full-fill, non-reentrancy, and borrowed-argument-stability contract in
+  `gmcrypto.h`.
 
 ## [1.20.0] - 2026-11-29
 

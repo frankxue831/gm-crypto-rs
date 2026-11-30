@@ -7679,3 +7679,572 @@ JVR2\n\
         }
     }
 }
+
+// =========================================================================
+// v1.21 pre-release hardening — uninitialized C output buffers & KeyUsage DER
+// =========================================================================
+
+mod v1_21_hardening_c_abi {
+    use core::alloc::Layout;
+    use core::ptr;
+    use core::slice;
+
+    use gmcrypto_c::*;
+    use gmcrypto_core::asn1::{oid, writer};
+    use gmcrypto_core::sm2::{DEFAULT_SIGNER_ID, Sm2PrivateKey, sign_with_id};
+    use gmcrypto_core::spki;
+
+    /// Raw heap allocation obtained via `std::alloc::alloc` — genuinely
+    /// uninitialized (like C `malloc`) and never wrapped in `&mut [u8]`.
+    struct UninitAlloc {
+        ptr: *mut u8,
+        layout: Layout,
+    }
+
+    impl UninitAlloc {
+        fn new(len: usize) -> Self {
+            assert!(len > 0);
+            let layout = Layout::from_size_align(len, 1).expect("valid layout");
+            // SAFETY: `layout.size() > 0`.
+            let ptr = unsafe { std::alloc::alloc(layout) };
+            assert!(!ptr.is_null(), "allocation failed");
+            Self { ptr, layout }
+        }
+
+        /// Read `n` bytes ONLY after an FFI call has initialized them.
+        unsafe fn as_init_slice(&self, n: usize) -> &[u8] {
+            assert!(n <= self.layout.size());
+            // SAFETY: caller guarantees the first `n` bytes were written.
+            unsafe { slice::from_raw_parts(self.ptr, n) }
+        }
+    }
+
+    impl Drop for UninitAlloc {
+        fn drop(&mut self) {
+            // SAFETY: `self.ptr` came from `std::alloc::alloc(self.layout)`.
+            unsafe { std::alloc::dealloc(self.ptr, self.layout) };
+        }
+    }
+
+    fn probe_and_copy_uninit(
+        f: unsafe extern "C" fn(*const gmcrypto_x509_csr_t, *mut u8, usize, *mut usize) -> i32,
+        csr: *const gmcrypto_x509_csr_t,
+    ) -> Vec<u8> {
+        let mut req_len = 0usize;
+        let rc = unsafe { f(csr, ptr::null_mut(), 0, &mut req_len) };
+        if req_len == 0 {
+            assert_eq!(rc, GMCRYPTO_OK);
+            return Vec::new();
+        }
+        assert_eq!(rc, GMCRYPTO_ERR);
+        // Short buffer must report required length without touching sentinel bytes.
+        let mut sentinel = vec![0xA5u8; req_len - 1];
+        let mut short_len = 0usize;
+        assert_eq!(
+            unsafe { f(csr, sentinel.as_mut_ptr(), sentinel.len(), &mut short_len) },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(short_len, req_len);
+        assert!(sentinel.iter().all(|&b| b == 0xA5));
+
+        let buf = UninitAlloc::new(req_len);
+        let mut actual = 0usize;
+        assert_eq!(
+            unsafe { f(csr, buf.ptr, req_len, &mut actual) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(actual, req_len);
+        unsafe { buf.as_init_slice(actual) }.to_vec()
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn uninitialized_heap_outputs_and_inplace_preservation() {
+        // 1. All 8 new v1.21 byte-output functions into uninitialized heap buffers.
+        let sk = gmcrypto_sm2_privkey_generate();
+        assert!(!sk.is_null());
+        let pk = unsafe { gmcrypto_sm2_privkey_public_key(sk) };
+        assert!(!pk.is_null());
+
+        let uninit_comp = UninitAlloc::new(GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE);
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_compressed(pk, uninit_comp.ptr) },
+            GMCRYPTO_OK
+        );
+        let comp_bytes = unsafe { uninit_comp.as_init_slice(GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE) };
+        assert!(matches!(comp_bytes[0], 0x02 | 0x03));
+
+        let uninit_uncomp = UninitAlloc::new(GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE);
+        assert_eq!(
+            unsafe { gmcrypto_sm2_pubkey_to_sec1_uncompressed(pk, uninit_uncomp.ptr) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(unsafe { uninit_uncomp.as_init_slice(1) }[0], 0x04);
+
+        let uninit_scalar = UninitAlloc::new(GMCRYPTO_SM2_SCALAR_SIZE);
+        assert_eq!(
+            unsafe { gmcrypto_sm2_privkey_to_sec1_be(sk, uninit_scalar.ptr) },
+            GMCRYPTO_OK
+        );
+        assert!(
+            unsafe { uninit_scalar.as_init_slice(GMCRYPTO_SM2_SCALAR_SIZE) }
+                .iter()
+                .any(|&b| b != 0)
+        );
+
+        let builder = gmcrypto_x509_csr_builder_new();
+        assert!(!builder.is_null());
+        let bare_csr = unsafe { gmcrypto_x509_csr_builder_sign(builder, sk) };
+        assert!(!bare_csr.is_null());
+        // Empty attributes and absent extensionRequest succeed with (NULL, 0).
+        assert_eq!(
+            probe_and_copy_uninit(gmcrypto_x509_csr_attributes_raw, bare_csr),
+            [] as [u8; 0]
+        );
+        assert_eq!(
+            probe_and_copy_uninit(gmcrypto_x509_csr_extension_request_raw, bare_csr),
+            [] as [u8; 0]
+        );
+
+        let cn = b"uninit.example.com";
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_builder_set_subject_attr(
+                    builder,
+                    GMCRYPTO_X509_SUBJECT_COMMON_NAME,
+                    cn.as_ptr(),
+                    cn.len(),
+                )
+            },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_builder_set_key_usage(
+                    builder,
+                    GMCRYPTO_X509_KEY_USAGE_DIGITAL_SIGNATURE,
+                    1,
+                )
+            },
+            GMCRYPTO_OK
+        );
+        let csr = unsafe { gmcrypto_x509_csr_builder_sign(builder, sk) };
+        assert!(!csr.is_null());
+
+        let der = probe_and_copy_uninit(gmcrypto_x509_csr_to_der, csr);
+        let pem = probe_and_copy_uninit(gmcrypto_x509_csr_to_pem, csr);
+        let cri = probe_and_copy_uninit(gmcrypto_x509_csr_cri_raw, csr);
+        let subj = probe_and_copy_uninit(gmcrypto_x509_csr_subject_raw, csr);
+        let attrs = probe_and_copy_uninit(gmcrypto_x509_csr_attributes_raw, csr);
+        let ext_req = probe_and_copy_uninit(gmcrypto_x509_csr_extension_request_raw, csr);
+        let sig = probe_and_copy_uninit(gmcrypto_x509_csr_signature_raw, csr);
+        assert!(pem.starts_with(b"-----BEGIN CERTIFICATE REQUEST-----"));
+        assert!(!der.is_empty() && !cri.is_empty() && !subj.is_empty());
+        assert!(!attrs.is_empty() && !ext_req.is_empty() && !sig.is_empty());
+
+        // 2. Pre-existing direct & staged write-only outputs into uninitialized buffers.
+        let msg = b"uninit output test message";
+        let key16 = [0x11u8; 16];
+        let iv16 = [0x22u8; 16];
+        let nonce12 = [0x33u8; 12];
+
+        let uninit_sm3 = UninitAlloc::new(GMCRYPTO_SM3_DIGEST_SIZE);
+        assert_eq!(
+            unsafe { gmcrypto_sm3_hash(msg.as_ptr(), msg.len(), uninit_sm3.ptr) },
+            GMCRYPTO_OK
+        );
+        let uninit_hmac = UninitAlloc::new(GMCRYPTO_SM3_DIGEST_SIZE);
+        assert_eq!(
+            unsafe {
+                gmcrypto_hmac_sm3(
+                    key16.as_ptr(),
+                    key16.len(),
+                    msg.as_ptr(),
+                    msg.len(),
+                    uninit_hmac.ptr,
+                )
+            },
+            GMCRYPTO_OK
+        );
+        let uninit_pbkdf2 = UninitAlloc::new(32);
+        assert_eq!(
+            unsafe {
+                gmcrypto_pbkdf2_hmac_sm3(
+                    b"pw".as_ptr(),
+                    2,
+                    b"salt".as_ptr(),
+                    4,
+                    2,
+                    uninit_pbkdf2.ptr,
+                    32,
+                )
+            },
+            GMCRYPTO_OK
+        );
+        let uninit_prk = UninitAlloc::new(GMCRYPTO_SM3_DIGEST_SIZE);
+        assert_eq!(
+            unsafe {
+                gmcrypto_hkdf_sm3_extract(b"salt".as_ptr(), 4, b"ikm".as_ptr(), 3, uninit_prk.ptr)
+            },
+            GMCRYPTO_OK
+        );
+        let uninit_okm = UninitAlloc::new(42);
+        assert_eq!(
+            unsafe {
+                gmcrypto_hkdf_sm3_expand(uninit_prk.ptr, b"info".as_ptr(), 4, uninit_okm.ptr, 42)
+            },
+            GMCRYPTO_OK
+        );
+        let uninit_hkdf = UninitAlloc::new(42);
+        assert_eq!(
+            unsafe {
+                gmcrypto_hkdf_sm3(
+                    b"salt".as_ptr(),
+                    4,
+                    b"ikm".as_ptr(),
+                    3,
+                    b"info".as_ptr(),
+                    4,
+                    uninit_hkdf.ptr,
+                    42,
+                )
+            },
+            GMCRYPTO_OK
+        );
+        assert_eq!(unsafe { uninit_okm.as_init_slice(42) }, unsafe {
+            uninit_hkdf.as_init_slice(42)
+        });
+
+        let uninit_ctr = UninitAlloc::new(msg.len());
+        let mut ctr_len = 0usize;
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm4_ctr_encrypt(
+                    key16.as_ptr(),
+                    iv16.as_ptr(),
+                    msg.as_ptr(),
+                    msg.len(),
+                    uninit_ctr.ptr,
+                    msg.len(),
+                    &mut ctr_len,
+                )
+            },
+            GMCRYPTO_OK
+        );
+        assert_eq!(ctr_len, msg.len());
+
+        let ctr_stream = unsafe { gmcrypto_sm4_ctr_cipher_new(key16.as_ptr(), iv16.as_ptr()) };
+        assert!(!ctr_stream.is_null());
+        let uninit_stream = UninitAlloc::new(msg.len());
+        let mut stream_len = 0usize;
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm4_ctr_cipher_update(
+                    ctr_stream,
+                    msg.as_ptr(),
+                    msg.len(),
+                    uninit_stream.ptr,
+                    msg.len(),
+                    &mut stream_len,
+                )
+            },
+            GMCRYPTO_OK
+        );
+        assert_eq!(unsafe { uninit_stream.as_init_slice(stream_len) }, unsafe {
+            uninit_ctr.as_init_slice(ctr_len)
+        });
+        unsafe { gmcrypto_sm4_ctr_cipher_free(ctr_stream) };
+
+        let uninit_gcm_ct = UninitAlloc::new(msg.len());
+        let uninit_gcm_tag = UninitAlloc::new(GMCRYPTO_SM4_BLOCK_SIZE);
+        let mut gcm_len = 0usize;
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm4_gcm_encrypt(
+                    key16.as_ptr(),
+                    nonce12.as_ptr(),
+                    nonce12.len(),
+                    ptr::null(),
+                    0,
+                    msg.as_ptr(),
+                    msg.len(),
+                    uninit_gcm_ct.ptr,
+                    msg.len(),
+                    &mut gcm_len,
+                    uninit_gcm_tag.ptr,
+                )
+            },
+            GMCRYPTO_OK
+        );
+        assert_eq!(gcm_len, msg.len());
+
+        let sm2_hasher = unsafe { gmcrypto_sm2_hasher_new(pk) };
+        assert!(!sm2_hasher.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_sm2_hasher_update(sm2_hasher, msg.as_ptr(), msg.len()) },
+            GMCRYPTO_OK
+        );
+        let uninit_e = UninitAlloc::new(GMCRYPTO_SM3_DIGEST_SIZE);
+        assert_eq!(
+            unsafe { gmcrypto_sm2_hasher_finalize(sm2_hasher, uninit_e.ptr) },
+            GMCRYPTO_OK
+        );
+
+        // SM2-KX + TLCP key schedule into uninitialized heap buffers.
+        let sk_b = gmcrypto_sm2_privkey_generate();
+        let pk_b = unsafe { gmcrypto_sm2_privkey_public_key(sk_b) };
+        let uninit_ra = UninitAlloc::new(GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE);
+        let uninit_rb = UninitAlloc::new(GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE);
+        let uninit_sa = UninitAlloc::new(GMCRYPTO_SM2_KX_CONFIRM_SIZE);
+        let uninit_sb = UninitAlloc::new(GMCRYPTO_SM2_KX_CONFIRM_SIZE);
+        let uninit_ka = UninitAlloc::new(48);
+        let uninit_kb = UninitAlloc::new(48);
+        let init = unsafe {
+            gmcrypto_sm2_kx_initiator_new(
+                sk,
+                pk_b,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                48,
+                uninit_ra.ptr,
+            )
+        };
+        let resp =
+            unsafe { gmcrypto_sm2_kx_responder_new(sk_b, pk, ptr::null(), 0, ptr::null(), 0, 48) };
+        assert!(!init.is_null() && !resp.is_null());
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm2_kx_responder_respond(resp, uninit_ra.ptr, uninit_rb.ptr, uninit_sb.ptr)
+            },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm2_kx_initiator_confirm(
+                    init,
+                    uninit_rb.ptr,
+                    uninit_sb.ptr,
+                    uninit_ka.ptr,
+                    uninit_sa.ptr,
+                )
+            },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { gmcrypto_sm2_kx_responder_finish(resp, uninit_sa.ptr, uninit_kb.ptr) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(unsafe { uninit_ka.as_init_slice(48) }, unsafe {
+            uninit_kb.as_init_slice(48)
+        });
+
+        let cr = [0x44u8; 32];
+        let sr = [0x55u8; 32];
+        let th = [0x66u8; 32];
+        let uninit_ms = UninitAlloc::new(48);
+        assert_eq!(
+            unsafe {
+                gmcrypto_tlcp_derive_master_secret(
+                    uninit_ka.ptr,
+                    cr.as_ptr(),
+                    sr.as_ptr(),
+                    uninit_ms.ptr,
+                )
+            },
+            GMCRYPTO_OK
+        );
+        // Zero-length key block stays vacuously OK even with NULL out.
+        assert_eq!(
+            unsafe {
+                gmcrypto_tlcp_derive_key_block(
+                    uninit_ms.ptr,
+                    cr.as_ptr(),
+                    sr.as_ptr(),
+                    ptr::null_mut(),
+                    0,
+                )
+            },
+            GMCRYPTO_OK
+        );
+        let uninit_keyblock = UninitAlloc::new(128);
+        assert_eq!(
+            unsafe {
+                gmcrypto_tlcp_derive_key_block(
+                    uninit_ms.ptr,
+                    cr.as_ptr(),
+                    sr.as_ptr(),
+                    uninit_keyblock.ptr,
+                    128,
+                )
+            },
+            GMCRYPTO_OK
+        );
+        let uninit_vd = UninitAlloc::new(12);
+        assert_eq!(
+            unsafe {
+                gmcrypto_tlcp_finished_verify_data(uninit_ms.ptr, 0, th.as_ptr(), uninit_vd.ptr)
+            },
+            GMCRYPTO_OK
+        );
+
+        // 3. In-place SM4 block & XTS multi-sector still read and transform caller data.
+        let cipher = unsafe { gmcrypto_sm4_new(key16.as_ptr()) };
+        assert!(!cipher.is_null());
+        let orig_block = [
+            0x01u8, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54,
+            0x32, 0x10,
+        ];
+        let mut block = orig_block;
+        assert_eq!(
+            unsafe { gmcrypto_sm4_encrypt_block(cipher, block.as_mut_ptr()) },
+            GMCRYPTO_OK
+        );
+        assert_ne!(block, orig_block);
+        assert_eq!(
+            unsafe { gmcrypto_sm4_decrypt_block(cipher, block.as_mut_ptr()) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(block, orig_block);
+        unsafe { gmcrypto_sm4_free(cipher) };
+
+        let xts_key = [
+            0x01u8, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E,
+            0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C,
+            0x1D, 0x1E, 0x1F, 0x20,
+        ];
+        let orig_sector = [0x5Au8; 32];
+        let mut sector = orig_sector;
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm4_xts_encrypt_sectors(
+                    xts_key.as_ptr(),
+                    32,
+                    0,
+                    sector.as_mut_ptr(),
+                    sector.len(),
+                )
+            },
+            GMCRYPTO_OK
+        );
+        assert_ne!(sector, orig_sector);
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm4_xts_decrypt_sectors(
+                    xts_key.as_ptr(),
+                    32,
+                    0,
+                    sector.as_mut_ptr(),
+                    sector.len(),
+                )
+            },
+            GMCRYPTO_OK
+        );
+        assert_eq!(sector, orig_sector);
+
+        unsafe {
+            gmcrypto_sm2_pubkey_free(pk_b);
+            gmcrypto_sm2_privkey_free(sk_b);
+            gmcrypto_x509_csr_free(csr);
+            gmcrypto_x509_csr_free(bare_csr);
+            gmcrypto_x509_csr_builder_free(builder);
+            gmcrypto_sm2_pubkey_free(pk);
+            gmcrypto_sm2_privkey_free(sk);
+        }
+    }
+
+    #[test]
+    fn key_usage_malformed_bit_string_padding_reports_absent_in_c() {
+        let mut rng = getrandom::SysRng;
+        let key = Sm2PrivateKey::generate(&mut rng).expect("gen key");
+        let spki_der = spki::encode(&key.public_key());
+
+        // Malformed keyUsage extension: 03 02 07 FF (unused=7, illegal non-zero padding bits).
+        let mut ext_inner = Vec::new();
+        writer::write_oid(&mut ext_inner, oid::KEY_USAGE);
+        writer::write_boolean(&mut ext_inner, true);
+        writer::write_octet_string(&mut ext_inner, &[0x03, 0x02, 0x07, 0xFF]);
+        let mut ext_tlv = Vec::new();
+        writer::write_sequence(&mut ext_tlv, &ext_inner);
+        let mut exts_seq = Vec::new();
+        writer::write_sequence(&mut exts_seq, &ext_tlv);
+
+        let mut alg_body = Vec::new();
+        writer::write_oid(&mut alg_body, oid::SM2_SIGN_WITH_SM3);
+        let mut alg_tlv = Vec::new();
+        writer::write_sequence(&mut alg_tlv, &alg_body);
+
+        // 1. Certificate carrying malformed keyUsage padding.
+        let mut tbs_body = Vec::new();
+        let mut v3 = Vec::new();
+        writer::write_integer(&mut v3, &[2]);
+        writer::write_context_tagged_explicit(&mut tbs_body, 0, &v3);
+        writer::write_integer(&mut tbs_body, &[1]);
+        tbs_body.extend_from_slice(&alg_tlv);
+        writer::write_sequence(&mut tbs_body, &[]); // issuer
+        let mut validity = Vec::new();
+        validity.push(0x17);
+        validity.push(13);
+        validity.extend_from_slice(b"260101000000Z");
+        validity.push(0x17);
+        validity.push(13);
+        validity.extend_from_slice(b"270101000000Z");
+        writer::write_sequence(&mut tbs_body, &validity);
+        writer::write_sequence(&mut tbs_body, &[]); // subject
+        tbs_body.extend_from_slice(&spki_der);
+        writer::write_context_tagged_explicit(&mut tbs_body, 3, &exts_seq);
+        let mut tbs_tlv = Vec::new();
+        writer::write_sequence(&mut tbs_tlv, &tbs_body);
+        let cert_sig = sign_with_id(&key, DEFAULT_SIGNER_ID, &tbs_tlv, &mut rng).expect("sign");
+        let mut cert_body = Vec::new();
+        cert_body.extend_from_slice(&tbs_tlv);
+        cert_body.extend_from_slice(&alg_tlv);
+        writer::write_bit_string(&mut cert_body, 0, &cert_sig);
+        let mut cert_der = Vec::new();
+        writer::write_sequence(&mut cert_der, &cert_body);
+
+        let cert = unsafe { gmcrypto_x509_certificate_from_der(cert_der.as_ptr(), cert_der.len()) };
+        assert!(!cert.is_null());
+        let mut present = 1;
+        let mut bits = 0xFFFFu16;
+        assert_eq!(
+            unsafe { gmcrypto_x509_certificate_key_usage(cert, &mut present, &mut bits) },
+            GMCRYPTO_OK
+        );
+        assert_eq!((present, bits), (0, 0));
+        unsafe { gmcrypto_x509_certificate_free(cert) };
+
+        // 2. CSR carrying the same malformed keyUsage padding inside extensionRequest.
+        let mut attr_body = Vec::new();
+        writer::write_oid(&mut attr_body, oid::EXTENSION_REQUEST);
+        writer::write_set(&mut attr_body, &exts_seq);
+        let mut attrs_content = Vec::new();
+        writer::write_sequence(&mut attrs_content, &attr_body);
+        let mut cri_body = Vec::new();
+        writer::write_integer(&mut cri_body, &[0]);
+        writer::write_sequence(&mut cri_body, &[]);
+        cri_body.extend_from_slice(&spki_der);
+        writer::write_context_tagged_explicit(&mut cri_body, 0, &attrs_content);
+        let mut cri_tlv = Vec::new();
+        writer::write_sequence(&mut cri_tlv, &cri_body);
+        let csr_sig = sign_with_id(&key, DEFAULT_SIGNER_ID, &cri_tlv, &mut rng).expect("sign");
+        let mut csr_body = Vec::new();
+        csr_body.extend_from_slice(&cri_tlv);
+        csr_body.extend_from_slice(&alg_tlv);
+        writer::write_bit_string(&mut csr_body, 0, &csr_sig);
+        let mut csr_der = Vec::new();
+        writer::write_sequence(&mut csr_der, &csr_body);
+
+        let csr = unsafe { gmcrypto_x509_csr_from_der(csr_der.as_ptr(), csr_der.len()) };
+        assert!(!csr.is_null());
+        present = 1;
+        bits = 0xFFFF;
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_key_usage(csr, &mut present, &mut bits) },
+            GMCRYPTO_OK
+        );
+        assert_eq!((present, bits), (0, 0));
+        unsafe { gmcrypto_x509_csr_free(csr) };
+    }
+}
