@@ -33,11 +33,11 @@ Output artifacts land in `target/release/`:
 ## Coverage (complete, always-on)
 
 The C ABI is **complete and always-on**: a default `cargo build -p gmcrypto-c`
-exports the full surface (131 entry points) — SM2 (message-level +
-streaming hasher/precomputed-digest sign & verify + keygen) / SM3 / SM4-ECB+CBC+CTR /
+exports the full surface (158 entry points) — SM2 (message-level +
+streaming hasher/precomputed-digest sign & verify + keygen + compressed/uncompressed SEC1) / SM3 / SM4-ECB+CBC+CTR /
 HKDF-SM3 / HMAC-SM3 / PBKDF2-HMAC-SM3 **plus** everything in the table below:
 the remaining SM4 modes, SM2 key
-exchange, X.509 parse and chain verification, and the TLCP toolkit. As of **v0.23** the AEAD/XTS symbols
+exchange, X.509 certificate parse/chain verification, PKCS#10 SM2 CSRs, and the TLCP toolkit. As of **v0.23** the AEAD/XTS symbols
 are no longer behind opt-in cargo features (the former `sm4-aead` / `sm4-xts`
 forwarding features were removed), so the committed
 [`include/gmcrypto.h`](include/gmcrypto.h) matches the default build exactly —
@@ -45,6 +45,8 @@ no feature flags are needed.
 
 | Mode | Symbols | Example |
 |---|---|---|
+| Compressed SEC1 SM2 public keys (33-byte `02`/`03 \|\| X`; `gmcrypto_sm2_pubkey_new` remains 65-byte uncompressed; v1.21) | `gmcrypto_sm2_pubkey_{from,to}_sec1_compressed` + `GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE` | [`examples/x509_csr.c`](examples/x509_csr.c) |
+| PKCS#10 SM2 CSR parse, verify, and builder (RFC 2986 / GM/T 0015; DER + PEM; `SubjectName` / raw DER `Name`, `KeyUsage`, SAN DNS/IPv4/IPv6; v1.21) | `gmcrypto_x509_csr_{from_der,from_pem,free,to_der,to_pem,verify_signature,verify_signature_with_id,subject_public_key,cri_raw,subject_raw,attributes_raw,extension_request_raw,signature_raw,key_usage}` / `gmcrypto_x509_csr_builder_{new,new_from_subject_raw,free,set_subject_attr,set_key_usage,add_san_dns,add_san_ip,sign,sign_with_id,sign_with_rng,sign_with_id_and_rng}` + `GMCRYPTO_X509_SUBJECT_*` / `GMCRYPTO_X509_KEY_USAGE_*` | [`examples/x509_csr.c`](examples/x509_csr.c) |
 | HKDF-SM3 KDF (RFC 5869 extract, expand, one-shot; v1.19) | `gmcrypto_hkdf_sm3_{extract,expand}` / `gmcrypto_hkdf_sm3` | — |
 | SM2 key generation, streaming digest hasher, and digest sign/verify (v1.19) | `gmcrypto_sm2_privkey_{generate,generate_with_rng,public_key}` / `gmcrypto_sm2_hasher_{new,new_with_id,update,finalize,free}` / `gmcrypto_sm2_{sign_digest,sign_digest_with_rng,verify_digest}` | [`examples/sm2_sign.c`](examples/sm2_sign.c) |
 | SM4-CTR single-shot & streaming (128-bit BE counter mod `2^128`; confidentiality only; v1.19) | `gmcrypto_sm4_ctr_{encrypt,decrypt}` / `gmcrypto_sm4_ctr_cipher_{new,update,free}` | — |
@@ -64,16 +66,22 @@ tag mismatch, misuse ordering, null, RNG failure) is the single
 `GMCRYPTO_ERR`. `id_len == 0` selects the GM/T default ID
 `"1234567812345678"`.
 
-**X.509** notes: `verify_signature` answers exactly "did this issuer KEY
-sign these exact wire `tbsCertificate` bytes" — it is deliberately not
+**X.509 & PKCS#10 CSR** notes: `verify_signature` answers exactly "did this issuer KEY
+sign these exact wire `tbsCertificate` bytes" (or, on a CSR, "did the embedded
+subject key sign these wire `certificationRequestInfo` bytes") — it is deliberately not
 named "validate" and makes no validity/trust decision; `not_before` /
 `not_after` fill a plain `gmcrypto_x509_time_t` that is never compared to a
 clock; the raw accessors follow the copy-out two-call discovery convention
-(`extensions_raw` reports `*out_actual_len == 0` when the optional block is
-absent); `subject_public_key` returns a normal `gmcrypto_sm2_pubkey_t` the
-caller frees — chain leaf-vs-CA manually by extracting the issuer cert's
-subject key. `is_self_issued` uses an out-param so the universal
-"`0` = success" status convention stays intact.
+(`extensions_raw`, `attributes_raw`, and `extension_request_raw` report
+`*out_actual_len == 0` with `GMCRYPTO_OK` when empty/absent);
+`subject_public_key` returns a normal `gmcrypto_sm2_pubkey_t` the caller frees.
+On PKCS#10 CSRs, `gmcrypto_x509_csr_builder_sign*` borrows the builder without
+consuming it (always free via `gmcrypto_x509_csr_builder_free`), PEM inputs and
+outputs are UTF-8 byte slices without NUL termination, and all CSR `*_with_id`
+entry points use exact-ID semantics (`(NULL, 0)` and `(non-null, 0)` pass the
+literal empty ID `""`; use the default-ID functions for `"1234567812345678"`).
+`is_self_issued` uses an out-param so the universal "`0` = success" status
+convention stays intact.
 
 **TLCP** notes: this is the GB/T 38636 crypto toolkit, **not a protocol
 implementation** — there is no handshake state machine, no record framing, and
@@ -211,9 +219,9 @@ Randomized entry points (`gmcrypto_sm2_privkey_generate`,
 `gmcrypto_sm2_sign`, `gmcrypto_sm2_sign_digest`, `gmcrypto_sm2_encrypt`,
 `gmcrypto_sm2_encrypt_c1c3c2`, `gmcrypto_sm2_privkey_to_pkcs8`,
 `gmcrypto_sm2_kx_initiator_new`, `gmcrypto_sm2_kx_responder_respond`,
-`gmcrypto_sm2_kx_responder_respond_unconfirmed`, and
-`gmcrypto_tlcp_protect_cbc`) source randomness from `getrandom::SysRng`
-internally.
+`gmcrypto_sm2_kx_responder_respond_unconfirmed`, `gmcrypto_tlcp_protect_cbc`,
+`gmcrypto_x509_csr_builder_sign`, and `gmcrypto_x509_csr_builder_sign_with_id`)
+source randomness from `getrandom::SysRng` internally.
 
 For caller-supplied randomness (HSMs, deterministic KATs, or custom
 entropy sources), pass a `gmcrypto_rng_callback` plus opaque `void *`
@@ -222,10 +230,10 @@ context to the `_with_rng` variants: `gmcrypto_sm2_privkey_generate_with_rng`,
 `gmcrypto_sm2_encrypt_with_rng`,
 `gmcrypto_sm2_kx_initiator_new_with_rng`,
 `gmcrypto_sm2_kx_responder_respond_with_rng`,
-`gmcrypto_sm2_kx_responder_respond_unconfirmed_with_rng`, and
-`gmcrypto_tlcp_protect_cbc_with_rng`. A null or failing callback
-collapses to the single `GMCRYPTO_ERR` (or `NULL` for handle
-constructors).
+`gmcrypto_sm2_kx_responder_respond_unconfirmed_with_rng`,
+`gmcrypto_tlcp_protect_cbc_with_rng`, `gmcrypto_x509_csr_builder_sign_with_rng`,
+and `gmcrypto_x509_csr_builder_sign_with_id_and_rng`. A null or failing callback
+collapses to the single `GMCRYPTO_ERR` (or `NULL` for handle constructors).
 
 ## `unsafe_code` posture
 

@@ -194,6 +194,36 @@
 #define GMCRYPTO_X509_KEY_USAGE_DECIPHER_ONLY 256
 
 /*
+ Subject attribute ID for `countryName` (`C`, OID `2.5.4.6`; 2 ASCII letters; v1.21).
+ */
+#define GMCRYPTO_X509_SUBJECT_COUNTRY 1
+
+/*
+ Subject attribute ID for `stateOrProvinceName` (`ST`, OID `2.5.4.8`; UTF-8; v1.21).
+ */
+#define GMCRYPTO_X509_SUBJECT_STATE 2
+
+/*
+ Subject attribute ID for `localityName` (`L`, OID `2.5.4.7`; UTF-8; v1.21).
+ */
+#define GMCRYPTO_X509_SUBJECT_LOCALITY 3
+
+/*
+ Subject attribute ID for `organizationName` (`O`, OID `2.5.4.10`; UTF-8; v1.21).
+ */
+#define GMCRYPTO_X509_SUBJECT_ORGANIZATION 4
+
+/*
+ Subject attribute ID for `organizationalUnitName` (`OU`, OID `2.5.4.11`; UTF-8; v1.21).
+ */
+#define GMCRYPTO_X509_SUBJECT_ORGANIZATIONAL_UNIT 5
+
+/*
+ Subject attribute ID for `commonName` (`CN`, OID `2.5.4.3`; UTF-8; v1.21).
+ */
+#define GMCRYPTO_X509_SUBJECT_COMMON_NAME 6
+
+/*
  Opaque handle for a streaming HMAC-SM3 keyed MAC.
  */
 typedef struct gmcrypto_hmac_sm3_t gmcrypto_hmac_sm3_t;
@@ -349,6 +379,19 @@ typedef struct gmcrypto_tlcp_record_keys_gcm_t gmcrypto_tlcp_record_keys_gcm_t;
  [`gmcrypto_x509_certificate_free`].
  */
 typedef struct gmcrypto_x509_certificate_t gmcrypto_x509_certificate_t;
+
+/*
+ Opaque handle for building and signing a PKCS#10 SM2 Certificate Signing
+ Request (RFC 2986 / GM/T 0015; v1.21).
+
+ Construct with [`gmcrypto_x509_csr_builder_new`] (empty structured
+ `SubjectName`) or [`gmcrypto_x509_csr_builder_new_from_subject_raw`]
+ (caller-encoded DER `Name` SEQUENCE TLV), configure subject/extensions via
+ setters, and sign with [`gmcrypto_x509_csr_builder_sign`] (or `_with_id` /
+ `_with_rng` / `_with_id_and_rng`). Signing borrows the builder without
+ consuming it; always release via [`gmcrypto_x509_csr_builder_free`].
+ */
+typedef struct gmcrypto_x509_csr_builder_t gmcrypto_x509_csr_builder_t;
 
 /*
  Opaque handle for a parsed or freshly signed PKCS#10 SM2 Certificate
@@ -2570,6 +2613,168 @@ int gmcrypto_x509_csr_signature_raw(const gmcrypto_x509_csr_t *csr,
 int gmcrypto_x509_csr_key_usage(const gmcrypto_x509_csr_t *csr,
                                 int *out_present,
                                 uint16_t *out_bits)
+;
+
+/*
+ Create a new PKCS#10 CSR builder with an empty structured `SubjectName`
+ (v1.21).
+
+ Leaving all subject attributes unset emits an empty `Name` (`30 00`), valid
+ under RFC 5280 when identity is carried in `subjectAltName`. Populate
+ attributes with [`gmcrypto_x509_csr_builder_set_subject_attr`]. Caller MUST
+ free via [`gmcrypto_x509_csr_builder_free`].
+ */
+ gmcrypto_x509_csr_builder_t *gmcrypto_x509_csr_builder_new(void) ;
+
+/*
+ Create a new PKCS#10 CSR builder carrying a caller-encoded DER `Name`
+ `SEQUENCE` TLV (v1.21).
+
+ Returns `NULL` if `subject_der` is `NULL` or `subject_der_len == 0`. Full
+ DER structural validation (single `SEQUENCE` TLV, no trailing bytes, length
+ ceiling) runs at sign time. Calling
+ [`gmcrypto_x509_csr_builder_set_subject_attr`] on a raw-subject builder
+ returns [`GMCRYPTO_ERR`]. Caller MUST free via
+ [`gmcrypto_x509_csr_builder_free`].
+ */
+
+gmcrypto_x509_csr_builder_t *gmcrypto_x509_csr_builder_new_from_subject_raw(const uint8_t *subject_der,
+                                                                            uintptr_t subject_der_len)
+;
+
+/*
+ Free a CSR builder handle. `NULL` is a no-op (v1.21).
+ */
+ void gmcrypto_x509_csr_builder_free(gmcrypto_x509_csr_builder_t *builder) ;
+
+/*
+ Set or replace one X.520 subject attribute on a structured-subject CSR
+ builder (v1.21).
+
+ `attr_id` must be one of `GMCRYPTO_X509_SUBJECT_{COUNTRY, STATE, LOCALITY,
+ ORGANIZATION, ORGANIZATIONAL_UNIT, COMMON_NAME}` (`1..=6`). `value` is a
+ non-empty UTF-8 byte slice of length `value_len` (need not be
+ NUL-terminated); for [`GMCRYPTO_X509_SUBJECT_COUNTRY`], `value` must be
+ exactly 2 ASCII letters.
+
+ Validates eagerly before mutating: on [`GMCRYPTO_ERR`] (NULL pointer,
+ raw-subject builder, unknown `attr_id`, empty value, invalid UTF-8, or
+ invalid country code), `builder` remains intact and usable.
+ */
+
+int gmcrypto_x509_csr_builder_set_subject_attr(gmcrypto_x509_csr_builder_t *builder,
+                                               uint32_t attr_id,
+                                               const uint8_t *value,
+                                               uintptr_t value_len)
+;
+
+/*
+ Set or replace the requested X.509 `keyUsage` extension (`2.5.29.15`) on a
+ CSR builder (v1.21).
+
+ `bits` is a bitwise OR of `GMCRYPTO_X509_KEY_USAGE_*` flags (`0x0001`..
+ `0x0100`); `critical != 0` marks the extension critical. Rejects `NULL`
+ `builder`, `bits == 0` (RFC 5280 §4.2.1.3), or reserved bits above bit 8
+ (`bits & ~0x01FF != 0`) with [`GMCRYPTO_ERR`] without modifying `builder`.
+ */
+
+int gmcrypto_x509_csr_builder_set_key_usage(gmcrypto_x509_csr_builder_t *builder,
+                                            uint16_t bits,
+                                            int critical)
+;
+
+/*
+ Append a DNS name (`dNSName`, `[2] IMPLICIT IA5String`) to the CSR
+ builder's requested `subjectAltName` extension (`2.5.29.17`; v1.21).
+
+ `dns_name` must be a non-empty printable ASCII slice (`0x20..=0x7E`, at
+ most 65,535 bytes; need not be NUL-terminated). Rejects invalid inputs with
+ [`GMCRYPTO_ERR`] without modifying `builder`.
+ */
+
+int gmcrypto_x509_csr_builder_add_san_dns(gmcrypto_x509_csr_builder_t *builder,
+                                          const uint8_t *dns_name,
+                                          uintptr_t dns_name_len)
+;
+
+/*
+ Append an IPv4 or IPv6 address (`iPAddress`, `[7] IMPLICIT OCTET STRING`)
+ to the CSR builder's requested `subjectAltName` extension (`2.5.29.17`;
+ v1.21).
+
+ `ip_len` must be `4` (IPv4, big-endian / network byte order) or `16` (IPv6,
+ big-endian / network byte order). Rejects `NULL` pointers or any other
+ length with [`GMCRYPTO_ERR`] without modifying `builder`.
+ */
+
+int gmcrypto_x509_csr_builder_add_san_ip(gmcrypto_x509_csr_builder_t *builder,
+                                         const uint8_t *ip_bytes,
+                                         uintptr_t ip_len)
+;
+
+/*
+ Build and sign a PKCS#10 SM2 CSR using the default SM2 signer ID
+ `"1234567812345678"` and `getrandom::SysRng` (v1.21).
+
+ Borrows `builder` and `key` without consuming either; `builder` remains
+ valid and reusable, and the caller MUST free both `builder` and the
+ returned CSR handle. Returns `NULL` on NULL arguments, invalid raw subject
+ DER, RNG failure, or signing retry exhaustion.
+ */
+
+gmcrypto_x509_csr_t *gmcrypto_x509_csr_builder_sign(const gmcrypto_x509_csr_builder_t *builder,
+                                                    const gmcrypto_sm2_privkey_t *key)
+;
+
+/*
+ Build and sign a PKCS#10 SM2 CSR using an explicit SM2 signer ID and
+ `getrandom::SysRng` (v1.21).
+
+ **Exact-ID semantics (v1.19/v1.21 convention):** passes `id[..id_len]`
+ verbatim. Both `(NULL, 0)` and `(non-null, 0)` sign with the literal empty
+ signer ID `""` — use [`gmcrypto_x509_csr_builder_sign`] for
+ `"1234567812345678"`. Passing `(NULL, nonzero)` or `id_len > 8191` returns
+ `NULL`. Borrows `builder` and `key` without consuming either.
+ */
+
+gmcrypto_x509_csr_t *gmcrypto_x509_csr_builder_sign_with_id(const gmcrypto_x509_csr_builder_t *builder,
+                                                            const gmcrypto_sm2_privkey_t *key,
+                                                            const uint8_t *id,
+                                                            uintptr_t id_len)
+;
+
+/*
+ Build and sign a PKCS#10 SM2 CSR using the default SM2 signer ID
+ `"1234567812345678"` and a caller-supplied RNG callback (v1.21).
+
+ Returns `NULL` if `builder`, `key`, or `rng_callback` is `NULL`, if
+ `rng_callback` returns non-zero, or if signing fails. Borrows `builder` and
+ `key` without consuming either.
+ */
+
+gmcrypto_x509_csr_t *gmcrypto_x509_csr_builder_sign_with_rng(const gmcrypto_x509_csr_builder_t *builder,
+                                                             const gmcrypto_sm2_privkey_t *key,
+                                                             gmcrypto_rng_callback rng_callback,
+                                                             void *rng_context)
+;
+
+/*
+ Build and sign a PKCS#10 SM2 CSR using an explicit SM2 signer ID and a
+ caller-supplied RNG callback (v1.21).
+
+ **Exact-ID semantics (v1.19/v1.21 convention):** passes `id[..id_len]`
+ verbatim; both `(NULL, 0)` and `(non-null, 0)` sign with the literal empty
+ signer ID `""`. Returns `NULL` if `builder`, `key`, or `rng_callback` is
+ `NULL`, if `(NULL, nonzero)` is passed for `id`, if `rng_callback` fails,
+ or if signing fails. Borrows `builder` and `key` without consuming either.
+ */
+
+gmcrypto_x509_csr_t *gmcrypto_x509_csr_builder_sign_with_id_and_rng(const gmcrypto_x509_csr_builder_t *builder,
+                                                                    const gmcrypto_sm2_privkey_t *key,
+                                                                    const uint8_t *id,
+                                                                    uintptr_t id_len,
+                                                                    gmcrypto_rng_callback rng_callback,
+                                                                    void *rng_context)
 ;
 
 #endif  /* GMCRYPTO_H_ */
