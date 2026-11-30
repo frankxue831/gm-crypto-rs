@@ -32,7 +32,7 @@ Release state table below and in `docs/`.
 |---|---|
 | Live on crates.io | **`1.20.0`** — all three crates, published 2026-11-29 from `c5c5655d4b24d4e54abe32d2a991094d4fa9c783`. Tag [`v1.20.0`](https://github.com/frankxue831/gm-crypto-rs/tree/v1.20.0) on `origin` has a verified ED25519 signature. Registry links and publication times: [version history](docs/version-history.md#cycles). The previous release was `1.19.0` on 2026-11-24 from `44b46f7`. |
 | Workspace version | `1.21.0` release candidate. Bump all three crates and their exact sibling pins together for a publishing cycle. Assurance-only cycles keep the workspace version. |
-| Gate #1 | 1.21.0 passed on 2026-11-30 at `0ae1eb7` against downstream `4299f98`. See [the gate evidence](docs/v1.21.0-gate1-evidence.md). `docs/ECOSYSTEM.md` §8 requires a PASS before each publish. The evidence attaches to any tip where `git diff <gated-sha> <tip> --stat -- crates/ Cargo.toml` is empty. Rerun the gate if that diff shows changes. Running the gate script is ordinary agent work. |
+| Gate #1 | 1.21.0 passed on 2026-11-30 at `6722936` against downstream `4299f98`. See [the gate evidence](docs/v1.21.0-gate1-evidence.md). `docs/ECOSYSTEM.md` §8 requires a PASS before each publish. The evidence attaches to any tip where `git diff <gated-sha> <tip> --stat -- crates/ Cargo.toml` is empty. Rerun the gate if that diff shows changes. Running the gate script is ordinary agent work. |
 
 The maintainer controls `cargo publish` and SSH tag signing. Agents need
 **explicit delegation for each release and action**. The usual agent path
@@ -43,15 +43,18 @@ and tag signing for 1.18.0 and 1.20.0.
 ### v1.21 — C ABI parity for PKCS#10 CSRs and compressed SEC1 public keys
 
 The 1.21.0 release candidate expands `gmcrypto-c` from `131` to `158` exported
-C ABI functions (`+16` constants, `+2` opaque handles; `c_smoke` `130 → 145`
+C ABI functions (`+16` constants, `+2` opaque handles; `c_smoke` `130 → 147`
 tests): compressed SEC1 public keys (`GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE`,
 `gmcrypto_sm2_pubkey_{from,to}_sec1_compressed`), `gmcrypto_x509_csr_t` (14
 functions + 9 `GMCRYPTO_X509_KEY_USAGE_*` constants), and non-consuming
 `gmcrypto_x509_csr_builder_t` (11 functions + 6 `GMCRYPTO_X509_SUBJECT_*`
 constants, exact-ID `*_with_id`, SysRng + callback-RNG signing), plus
-`crates/gmcrypto-c/examples/x509_csr.c` and `build.rs` `src` rerun tracking.
-`gmcrypto-core` and `gmcrypto-simd` APIs, runtime dependencies, and Rust 1.87
-minimum carry forward. See `docs/v1.21-scope.md`.
+`crates/gmcrypto-c/examples/x509_csr.c`, `build.rs` `src` rerun tracking,
+and pre-release hardening (#305: raw-pointer write-only C output writes across
+`gmcrypto-c`, strict DER `BIT STRING` padding validation in `KeyUsage`, and
+CSR parse-boundary + `gmcrypto_rng_callback` header contracts).
+`gmcrypto-core` and `gmcrypto-simd` public APIs, runtime dependencies, and Rust
+1.87 minimum carry forward. See `docs/v1.21-scope.md`.
 
 ### v1.15 — noise-twin calibration (assurance cycle; closed 2026-11-29 as `insufficient evidence`)
 
