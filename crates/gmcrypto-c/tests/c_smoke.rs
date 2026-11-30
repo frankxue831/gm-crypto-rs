@@ -7119,4 +7119,563 @@ JVR2\n\
         }
         unsafe { gmcrypto_x509_csr_free(valid) };
     }
+
+    struct ScriptedRngCtx {
+        fill_byte: u8,
+        fail: bool,
+    }
+
+    unsafe extern "C" fn scripted_rng_cb(
+        ctx: *mut core::ffi::c_void,
+        out: *mut u8,
+        len: usize,
+    ) -> core::ffi::c_int {
+        let state = unsafe { &*(ctx as *const ScriptedRngCtx) };
+        if state.fail {
+            return GMCRYPTO_ERR;
+        }
+        if len > 0 {
+            let dst = unsafe { core::slice::from_raw_parts_mut(out, len) };
+            dst.fill(state.fill_byte);
+        }
+        GMCRYPTO_OK
+    }
+
+    struct CoreConstRng(u8);
+    impl rand_core::TryRng for CoreConstRng {
+        type Error = core::convert::Infallible;
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Ok(u32::from_be_bytes([self.0; 4]))
+        }
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Ok(u64::from_be_bytes([self.0; 8]))
+        }
+        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
+            dest.fill(self.0);
+            Ok(())
+        }
+    }
+    impl rand_core::TryCryptoRng for CoreConstRng {}
+
+    unsafe fn populate_full_csr_builder(
+        b: *mut gmcrypto_x509_csr_builder_t,
+        ku_bits: u16,
+        ipv4: &[u8; 4],
+        ipv6: &[u8; 16],
+    ) {
+        let attrs: [(u32, &[u8]); 7] = [
+            (GMCRYPTO_X509_SUBJECT_COUNTRY, b"CN"),
+            (GMCRYPTO_X509_SUBJECT_STATE, b"Beijing"),
+            (GMCRYPTO_X509_SUBJECT_LOCALITY, b"Haidian"),
+            (
+                GMCRYPTO_X509_SUBJECT_ORGANIZATION,
+                "国密示例组织".as_bytes(),
+            ),
+            (GMCRYPTO_X509_SUBJECT_ORGANIZATIONAL_UNIT, b"PKI"),
+            (GMCRYPTO_X509_SUBJECT_COMMON_NAME, b"old.example.com"),
+            (GMCRYPTO_X509_SUBJECT_COMMON_NAME, b"tls.example.com"),
+        ];
+        for (id, val) in attrs {
+            assert_eq!(
+                unsafe {
+                    gmcrypto_x509_csr_builder_set_subject_attr(b, id, val.as_ptr(), val.len())
+                },
+                GMCRYPTO_OK
+            );
+        }
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_builder_set_key_usage(b, GMCRYPTO_X509_KEY_USAGE_CRL_SIGN, 0)
+            },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_builder_set_key_usage(b, ku_bits, 1) },
+            GMCRYPTO_OK
+        );
+        for dns in [
+            b"tls.example.com".as_slice(),
+            b"*.tls.example.com".as_slice(),
+        ] {
+            assert_eq!(
+                unsafe { gmcrypto_x509_csr_builder_add_san_dns(b, dns.as_ptr(), dns.len()) },
+                GMCRYPTO_OK
+            );
+        }
+        for ip in [ipv4.as_slice(), ipv6.as_slice()] {
+            assert_eq!(
+                unsafe { gmcrypto_x509_csr_builder_add_san_ip(b, ip.as_ptr(), ip.len()) },
+                GMCRYPTO_OK
+            );
+        }
+    }
+
+    #[test]
+    fn csr_builder_deterministic_parity_with_core_all_fields() {
+        let d_be = hex!("3945208F7B2144B13F36E38AC6D39F95889393692860B51A42FB81EF4DF7C5B8");
+        let sk_core = Sm2PrivateKey::from_bytes_be(&d_be).unwrap();
+        let sk_c = unsafe { gmcrypto_sm2_privkey_new(d_be.as_ptr()) };
+        let b = gmcrypto_x509_csr_builder_new();
+        assert!(!sk_c.is_null() && !b.is_null());
+
+        let ku_bits =
+            GMCRYPTO_X509_KEY_USAGE_DIGITAL_SIGNATURE | GMCRYPTO_X509_KEY_USAGE_KEY_ENCIPHERMENT;
+        let ipv4 = [192u8, 0, 2, 10];
+        let ipv6 = [0x20u8, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+        unsafe { populate_full_csr_builder(b, ku_bits, &ipv4, &ipv6) };
+
+        let mut rng_ctx = ScriptedRngCtx {
+            fill_byte: 0x3A,
+            fail: false,
+        };
+        let csr_c = unsafe {
+            gmcrypto_x509_csr_builder_sign_with_rng(
+                b,
+                sk_c,
+                Some(scripted_rng_cb),
+                (&raw mut rng_ctx).cast(),
+            )
+        };
+        assert!(!csr_c.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(csr_c) },
+            GMCRYPTO_OK
+        );
+
+        let core_csr = CsrBuilder::new(
+            SubjectName::new()
+                .country("CN")
+                .state("Beijing")
+                .locality("Haidian")
+                .organization("国密示例组织")
+                .organizational_unit("PKI")
+                .common_name("tls.example.com"),
+        )
+        .key_usage(
+            gmcrypto_core::x509::KeyUsage::DIGITAL_SIGNATURE
+                .union(gmcrypto_core::x509::KeyUsage::KEY_ENCIPHERMENT),
+            true,
+        )
+        .san_dns("tls.example.com")
+        .san_dns("*.tls.example.com")
+        .san_ip(core::net::IpAddr::V4(core::net::Ipv4Addr::from(ipv4)))
+        .san_ip(core::net::IpAddr::V6(core::net::Ipv6Addr::from(ipv6)))
+        .sign(&sk_core, &mut CoreConstRng(0x3A))
+        .expect("core sign");
+
+        assert_eq!(
+            unsafe { copy_out(gmcrypto_x509_csr_to_der, csr_c) }.as_slice(),
+            core_csr.to_der()
+        );
+        let (mut present, mut bits) = (0, 0u16);
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_key_usage(csr_c, &mut present, &mut bits) },
+            GMCRYPTO_OK
+        );
+        assert_eq!((present, bits), (1, ku_bits));
+
+        unsafe {
+            gmcrypto_x509_csr_free(csr_c);
+            gmcrypto_x509_csr_builder_free(b);
+            gmcrypto_sm2_privkey_free(sk_c);
+        }
+    }
+
+    #[test]
+    fn csr_builder_bare_raw_subject_and_non_consuming_reuse() {
+        let sk1 = gmcrypto_sm2_privkey_generate();
+        let sk2 = gmcrypto_sm2_privkey_generate();
+        assert!(!sk1.is_null() && !sk2.is_null());
+
+        // 1. Bare builder (empty Name `30 00`) with SAN DNS, signed twice cleanly.
+        let bare = gmcrypto_x509_csr_builder_new();
+        assert!(!bare.is_null());
+        let san = b"bare.example.com";
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_builder_add_san_dns(bare, san.as_ptr(), san.len()) },
+            GMCRYPTO_OK
+        );
+        let c1 = unsafe { gmcrypto_x509_csr_builder_sign(bare, sk1) };
+        let c2 = unsafe { gmcrypto_x509_csr_builder_sign(bare, sk2) };
+        assert!(!c1.is_null() && !c2.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(c1) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(c2) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { copy_out(gmcrypto_x509_csr_subject_raw, c1) },
+            vec![0x30u8, 0x00]
+        );
+
+        // 2. Raw DER subject builder: rejects set_subject_attr, signs cleanly.
+        let raw_subj = SubjectName::new()
+            .organization("RawOrg")
+            .common_name("raw.example.com")
+            .to_der()
+            .unwrap();
+        let raw_b = unsafe {
+            gmcrypto_x509_csr_builder_new_from_subject_raw(raw_subj.as_ptr(), raw_subj.len())
+        };
+        assert!(!raw_b.is_null());
+        let cn = b"blocked.example.com";
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_builder_set_subject_attr(
+                    raw_b,
+                    GMCRYPTO_X509_SUBJECT_COMMON_NAME,
+                    cn.as_ptr(),
+                    cn.len(),
+                )
+            },
+            GMCRYPTO_ERR
+        );
+        let c_raw = unsafe { gmcrypto_x509_csr_builder_sign(raw_b, sk1) };
+        assert!(!c_raw.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(c_raw) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { copy_out(gmcrypto_x509_csr_subject_raw, c_raw) },
+            raw_subj
+        );
+
+        // 3. Malformed raw subject DER (non-SEQUENCE or trailing byte) fails at sign time.
+        let bad_der = [0x04u8, 0x02, 0x01, 0x02];
+        let bad_b = unsafe {
+            gmcrypto_x509_csr_builder_new_from_subject_raw(bad_der.as_ptr(), bad_der.len())
+        };
+        assert!(!bad_b.is_null());
+        assert!(unsafe { gmcrypto_x509_csr_builder_sign(bad_b, sk1) }.is_null());
+
+        unsafe {
+            gmcrypto_x509_csr_free(c1);
+            gmcrypto_x509_csr_free(c2);
+            gmcrypto_x509_csr_free(c_raw);
+            gmcrypto_x509_csr_builder_free(bare);
+            gmcrypto_x509_csr_builder_free(raw_b);
+            gmcrypto_x509_csr_builder_free(bad_b);
+            gmcrypto_sm2_privkey_free(sk1);
+            gmcrypto_sm2_privkey_free(sk2);
+        }
+    }
+
+    #[test]
+    fn csr_builder_sign_exact_empty_and_custom_id() {
+        let d_be = hex!("3945208F7B2144B13F36E38AC6D39F95889393692860B51A42FB81EF4DF7C5B8");
+        let sk_core = Sm2PrivateKey::from_bytes_be(&d_be).unwrap();
+        let sk_c = unsafe { gmcrypto_sm2_privkey_new(d_be.as_ptr()) };
+        let b = gmcrypto_x509_csr_builder_new();
+        let cn = b"sign-id.example.com";
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_builder_set_subject_attr(
+                    b,
+                    GMCRYPTO_X509_SUBJECT_COMMON_NAME,
+                    cn.as_ptr(),
+                    cn.len(),
+                )
+            },
+            GMCRYPTO_OK
+        );
+
+        // sign_with_id with (NULL, 0) signs literal empty ID "", NOT default ID.
+        let csr_empty = unsafe { gmcrypto_x509_csr_builder_sign_with_id(b, sk_c, ptr::null(), 0) };
+        assert!(!csr_empty.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(csr_empty) },
+            GMCRYPTO_ERR
+        );
+        let dummy = [0u8; 1];
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature_with_id(csr_empty, ptr::null(), 0) },
+            GMCRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature_with_id(csr_empty, dummy.as_ptr(), 0) },
+            GMCRYPTO_OK
+        );
+
+        // sign_with_id_and_rng matches Rust core byte-for-byte on custom ID.
+        let custom_id = b"custom-sm2-signer-id";
+        let mut ok_ctx = ScriptedRngCtx {
+            fill_byte: 0x5C,
+            fail: false,
+        };
+        let csr_custom = unsafe {
+            gmcrypto_x509_csr_builder_sign_with_id_and_rng(
+                b,
+                sk_c,
+                custom_id.as_ptr(),
+                custom_id.len(),
+                Some(scripted_rng_cb),
+                (&raw mut ok_ctx).cast(),
+            )
+        };
+        assert!(!csr_custom.is_null());
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_verify_signature_with_id(
+                    csr_custom,
+                    custom_id.as_ptr(),
+                    custom_id.len(),
+                )
+            },
+            GMCRYPTO_OK
+        );
+        let core_custom = CsrBuilder::new(SubjectName::new().common_name("sign-id.example.com"))
+            .sign_with_id(&sk_core, custom_id, &mut CoreConstRng(0x5C))
+            .unwrap();
+        assert_eq!(
+            unsafe { copy_out(gmcrypto_x509_csr_to_der, csr_custom) }.as_slice(),
+            core_custom.to_der()
+        );
+
+        unsafe {
+            gmcrypto_x509_csr_free(csr_empty);
+            gmcrypto_x509_csr_free(csr_custom);
+            gmcrypto_x509_csr_builder_free(b);
+            gmcrypto_sm2_privkey_free(sk_c);
+        }
+    }
+
+    #[test]
+    fn csr_builder_sign_rng_and_id_failures() {
+        let sk_c = gmcrypto_sm2_privkey_generate();
+        let b = gmcrypto_x509_csr_builder_new();
+        let custom_id = b"custom-sm2-signer-id";
+        let mut fail_ctx = ScriptedRngCtx {
+            fill_byte: 0x5C,
+            fail: true,
+        };
+        assert!(
+            unsafe {
+                gmcrypto_x509_csr_builder_sign_with_rng(
+                    b,
+                    sk_c,
+                    Some(scripted_rng_cb),
+                    (&raw mut fail_ctx).cast(),
+                )
+            }
+            .is_null()
+        );
+        assert!(
+            unsafe { gmcrypto_x509_csr_builder_sign_with_rng(b, sk_c, None, ptr::null_mut()) }
+                .is_null()
+        );
+        assert!(
+            unsafe {
+                gmcrypto_x509_csr_builder_sign_with_id_and_rng(
+                    b,
+                    sk_c,
+                    custom_id.as_ptr(),
+                    custom_id.len(),
+                    None,
+                    ptr::null_mut(),
+                )
+            }
+            .is_null()
+        );
+        assert!(
+            unsafe { gmcrypto_x509_csr_builder_sign_with_id(b, sk_c, ptr::null(), 4) }.is_null()
+        );
+        let too_long = vec![b'x'; 8192];
+        assert!(
+            unsafe {
+                gmcrypto_x509_csr_builder_sign_with_id(b, sk_c, too_long.as_ptr(), too_long.len())
+            }
+            .is_null()
+        );
+        unsafe {
+            gmcrypto_x509_csr_builder_free(b);
+            gmcrypto_sm2_privkey_free(sk_c);
+        }
+    }
+
+    #[test]
+    fn csr_builder_subject_attr_validation() {
+        unsafe { gmcrypto_x509_csr_builder_free(ptr::null_mut()) };
+        assert!(
+            unsafe { gmcrypto_x509_csr_builder_new_from_subject_raw(ptr::null(), 0) }.is_null()
+        );
+        assert!(
+            unsafe { gmcrypto_x509_csr_builder_new_from_subject_raw(ptr::null(), 4) }.is_null()
+        );
+        let valid_seq = [0x30u8, 0x00];
+        assert!(
+            unsafe { gmcrypto_x509_csr_builder_new_from_subject_raw(valid_seq.as_ptr(), 0) }
+                .is_null()
+        );
+
+        let b = gmcrypto_x509_csr_builder_new();
+        let ok_val = b"CN";
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_builder_set_subject_attr(
+                    ptr::null_mut(),
+                    GMCRYPTO_X509_SUBJECT_COUNTRY,
+                    ok_val.as_ptr(),
+                    ok_val.len(),
+                )
+            },
+            GMCRYPTO_ERR
+        );
+        for bad_id in [0u32, 7, 999] {
+            assert_eq!(
+                unsafe {
+                    gmcrypto_x509_csr_builder_set_subject_attr(
+                        b,
+                        bad_id,
+                        ok_val.as_ptr(),
+                        ok_val.len(),
+                    )
+                },
+                GMCRYPTO_ERR
+            );
+        }
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_builder_set_subject_attr(
+                    b,
+                    GMCRYPTO_X509_SUBJECT_COMMON_NAME,
+                    ptr::null(),
+                    0,
+                )
+            },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_builder_set_subject_attr(
+                    b,
+                    GMCRYPTO_X509_SUBJECT_COMMON_NAME,
+                    ptr::null(),
+                    3,
+                )
+            },
+            GMCRYPTO_ERR
+        );
+        let bad_utf8 = [0xFFu8, 0xFE];
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_builder_set_subject_attr(
+                    b,
+                    GMCRYPTO_X509_SUBJECT_COMMON_NAME,
+                    bad_utf8.as_ptr(),
+                    bad_utf8.len(),
+                )
+            },
+            GMCRYPTO_ERR
+        );
+        for bad_c in [b"C".as_slice(), b"USA".as_slice(), b"12".as_slice()] {
+            assert_eq!(
+                unsafe {
+                    gmcrypto_x509_csr_builder_set_subject_attr(
+                        b,
+                        GMCRYPTO_X509_SUBJECT_COUNTRY,
+                        bad_c.as_ptr(),
+                        bad_c.len(),
+                    )
+                },
+                GMCRYPTO_ERR
+            );
+        }
+        unsafe { gmcrypto_x509_csr_builder_free(b) };
+    }
+
+    #[test]
+    fn csr_builder_extension_validation_and_null_sign() {
+        let b = gmcrypto_x509_csr_builder_new();
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_builder_set_key_usage(
+                    ptr::null_mut(),
+                    GMCRYPTO_X509_KEY_USAGE_DIGITAL_SIGNATURE,
+                    0,
+                )
+            },
+            GMCRYPTO_ERR
+        );
+        for bad_bits in [0u16, 1 << 9, 0x8000, 0xFFFF] {
+            assert_eq!(
+                unsafe { gmcrypto_x509_csr_builder_set_key_usage(b, bad_bits, 0) },
+                GMCRYPTO_ERR
+            );
+        }
+
+        let good_dns = b"ok.example.com";
+        assert_eq!(
+            unsafe {
+                gmcrypto_x509_csr_builder_add_san_dns(
+                    ptr::null_mut(),
+                    good_dns.as_ptr(),
+                    good_dns.len(),
+                )
+            },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_builder_add_san_dns(b, ptr::null(), 0) },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_builder_add_san_dns(b, ptr::null(), 4) },
+            GMCRYPTO_ERR
+        );
+        let bad_dns = b"bad\x1f.example.com";
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_builder_add_san_dns(b, bad_dns.as_ptr(), bad_dns.len()) },
+            GMCRYPTO_ERR
+        );
+        let huge_dns = vec![b'a'; 65_536];
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_builder_add_san_dns(b, huge_dns.as_ptr(), huge_dns.len()) },
+            GMCRYPTO_ERR
+        );
+
+        let ip17 = [0u8; 17];
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_builder_add_san_ip(ptr::null_mut(), ip17.as_ptr(), 4) },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_builder_add_san_ip(b, ptr::null(), 4) },
+            GMCRYPTO_ERR
+        );
+        for bad_len in [0usize, 3, 5, 15, 17] {
+            assert_eq!(
+                unsafe { gmcrypto_x509_csr_builder_add_san_ip(b, ip17.as_ptr(), bad_len) },
+                GMCRYPTO_ERR
+            );
+        }
+
+        // NULL sign arguments + verify builder stays intact and signable after errors.
+        let sk = gmcrypto_sm2_privkey_generate();
+        assert!(unsafe { gmcrypto_x509_csr_builder_sign(ptr::null(), sk) }.is_null());
+        assert!(unsafe { gmcrypto_x509_csr_builder_sign(b, ptr::null()) }.is_null());
+        assert!(
+            unsafe { gmcrypto_x509_csr_builder_sign_with_id(ptr::null(), sk, ptr::null(), 0) }
+                .is_null()
+        );
+        assert!(
+            unsafe { gmcrypto_x509_csr_builder_sign_with_id(b, ptr::null(), ptr::null(), 0) }
+                .is_null()
+        );
+        let csr_after_errors = unsafe { gmcrypto_x509_csr_builder_sign(b, sk) };
+        assert!(!csr_after_errors.is_null());
+        assert_eq!(
+            unsafe { gmcrypto_x509_csr_verify_signature(csr_after_errors) },
+            GMCRYPTO_OK
+        );
+
+        unsafe {
+            gmcrypto_x509_csr_free(csr_after_errors);
+            gmcrypto_x509_csr_builder_free(b);
+            gmcrypto_sm2_privkey_free(sk);
+        }
+    }
 }
