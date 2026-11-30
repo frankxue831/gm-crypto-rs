@@ -28,7 +28,8 @@ published across `gmcrypto-simd`, `gmcrypto-core`, and `gmcrypto-c` together.
 
 | Version | Supported |
 |---|---|
-| `1.20.x` | Yes — published 2026-11-29 |
+| `1.21.x` | From publication of 1.21.0 |
+| `1.20.x` | Until publication of 1.21.0 |
 | `< 1.20` | No |
 
 Only the latest released minor version receives security fixes. There is no
@@ -362,6 +363,21 @@ dudect target** (`docs/v1.20-scope.md` Q20.1–Q20.6):
   public keys (zero secret inputs); parser robustness and failure-mode
   opacity are enforced by `fuzz_pkcs10_csr`, offline OpenSSL 4.1.0 + GmSSL
   3.2.0 KATs, and in-CI GmSSL interop.
+
+**The v1.21 additions (`gmcrypto-c` parity for compressed SEC1 public keys and
+PKCS#10 SM2 CSRs) add NO dudect target** (`docs/v1.21-scope.md` Q21.1–Q21.6):
+- All 27 new `gmcrypto-c` entry points
+  (`gmcrypto_sm2_pubkey_{from,to}_sec1_compressed`, `gmcrypto_x509_csr_*`, and
+  `gmcrypto_x509_csr_builder_*`) are thin pointer/ownership wrappers over
+  already-evaluated `gmcrypto-core` APIs
+  (`Sm2PublicKey::{from,to}_sec1_compressed` and `x509::csr::{SubjectName,
+  CsrBuilder, CertificationRequest}`), with `gmcrypto-core` and `gmcrypto-simd`
+  APIs unchanged.
+- Compressed SEC1 import/export and CSR parsing/verification operate strictly on
+  public inputs; CSR signing delegates the sole secret-key operation to
+  `sm2::sign_with_id` (already gated by `ct_sign` and `ct_sign_k_class`), with
+  `c_smoke` (`145` tests) and `fuzz_pkcs10_csr` / `fuzz_sm2_pubkey_sec1` /
+  `fuzz_c_abi` covering the C boundary and parsers.
 
 **Cfg-gated on `sm2-key-exchange` (1):**
 
