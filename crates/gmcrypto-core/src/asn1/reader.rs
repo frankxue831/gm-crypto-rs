@@ -185,17 +185,26 @@ pub fn read_oid(input: &[u8]) -> Option<(&[u8], &[u8])> {
 ///
 /// Returns `(unused_bits, value_bytes, rest)`. `unused_bits` is the
 /// count from the first content byte; for the SPKI uncompressed-
-/// point case this MUST be `0` — caller checks. `unused_bits > 7`
-/// is rejected. An empty BIT STRING value (no `unused_bits` byte
-/// at all) is also rejected.
+/// point case this MUST be `0` — caller checks. Enforces ITU-T X.690
+/// §8.6.2.3 and §11.2.1: rejects empty TLV values (no `unused_bits`
+/// byte at all), `unused_bits > 7`, empty `value_bytes` with
+/// `unused_bits != 0`, and non-zero unused trailing padding bits in
+/// the final octet.
 #[must_use]
 pub fn read_bit_string(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     let (value, rest) = read_tlv(input, TAG_BIT_STRING)?;
-    let (unused, bit_bytes) = value.split_first()?;
-    if *unused > 7 {
+    let (&unused, bit_bytes) = value.split_first()?;
+    if unused > 7 {
         return None;
     }
-    Some((*unused, bit_bytes, rest))
+    if bit_bytes.is_empty() {
+        if unused != 0 {
+            return None;
+        }
+    } else if unused > 0 && (bit_bytes[bit_bytes.len() - 1] & ((1u8 << unused) - 1)) != 0 {
+        return None;
+    }
+    Some((unused, bit_bytes, rest))
 }
 
 /// Read a DER SEQUENCE.
@@ -491,6 +500,34 @@ mod tests {
     fn bit_string_empty_value_rejected() {
         // 0x03 0x00 — no unused-bits byte at all.
         assert!(read_bit_string(&[0x03, 0x00]).is_none());
+    }
+
+    #[test]
+    fn bit_string_empty_payload_with_zero_unused_ok() {
+        let (unused, bytes, rest) = read_bit_string(&[0x03, 0x01, 0x00]).unwrap();
+        assert_eq!(unused, 0);
+        assert_eq!(bytes, &[]);
+        assert_eq!(rest, &[]);
+    }
+
+    #[test]
+    fn bit_string_empty_payload_with_nonzero_unused_rejected() {
+        assert!(read_bit_string(&[0x03, 0x01, 0x01]).is_none());
+        assert!(read_bit_string(&[0x03, 0x01, 0x07]).is_none());
+    }
+
+    #[test]
+    fn bit_string_nonzero_unused_padding_bits_rejected() {
+        // Valid 1-bit DER BIT STRING: unused=7, MSB=1, 7 padding bits all 0.
+        let (unused, bytes, rest) = read_bit_string(&[0x03, 0x02, 0x07, 0x80]).unwrap();
+        assert_eq!(unused, 7);
+        assert_eq!(bytes, &[0x80]);
+        assert_eq!(rest, &[]);
+        // Non-zero unused padding bits (X.690 §11.2.1 violation).
+        assert!(read_bit_string(&[0x03, 0x02, 0x07, 0x81]).is_none());
+        assert!(read_bit_string(&[0x03, 0x02, 0x07, 0xFF]).is_none());
+        assert!(read_bit_string(&[0x03, 0x02, 0x05, 0xA4]).is_none());
+        assert!(read_bit_string(&[0x03, 0x03, 0x06, 0x80, 0x20]).is_none());
     }
 
     // ---------- read_sequence ----------

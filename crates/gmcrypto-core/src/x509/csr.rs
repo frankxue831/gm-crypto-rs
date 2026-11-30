@@ -478,10 +478,15 @@ fn write_extension(out: &mut Vec<u8>, extn_id: &[u8], critical: bool, extn_value
 
 /// A parsed or freshly signed PKCS#10 SM2 Certificate Signing Request (RFC 2986).
 ///
-/// Parsing ([`Self::from_der`] / [`Self::from_pem`]) validates ASN.1 structure
-/// and the embedded SM2 `SubjectPublicKeyInfo`, but does **not** verify the
+/// Parsing ([`Self::from_der`] / [`Self::from_pem`]) validates outer DER
+/// framing, `version == 0`, the embedded SM2 `SubjectPublicKeyInfo`,
+/// `[0] IMPLICIT Attributes` / `extensionRequest` framing,
+/// `signatureAlgorithm`, and the outer `signature` `BIT STRING` wrapper
+/// (`unused_bits == 0`, non-empty). It does **not** parse interior `subject`
+/// RDNs, decode the inner `SEQUENCE { r, s }` signature DER, or verify the
 /// self-signature. Call [`Self::verify_signature`] or
-/// [`Self::verify_signature_with_id`] to check proof of possession.
+/// [`Self::verify_signature_with_id`] to validate the signature encoding and
+/// proof of possession.
 #[derive(Clone, Debug)]
 pub struct CertificationRequest {
     der: Vec<u8>,
@@ -496,10 +501,23 @@ pub struct CertificationRequest {
 impl CertificationRequest {
     /// Strict-DER parse of an RFC 2986 SM2 PKCS#10 CSR.
     ///
-    /// Returns `None` for any malformed or out-of-profile input (single opaque
-    /// failure shape per the failure-mode invariant). Does **not** verify the
-    /// self-signature; call [`Self::verify_signature`] or
-    /// [`Self::verify_signature_with_id`] afterwards.
+    /// **Validation boundary:** validates the outer `CertificationRequest`
+    /// `SEQUENCE` (no trailing bytes), `certificationRequestInfo` `SEQUENCE`
+    /// (no trailing fields), `version == 0` (`v1`), `subject` outer `SEQUENCE`
+    /// TLV framing (without parsing or validating interior RDNs/AVAs), SM2
+    /// `subjectPKInfo` (`id-ecPublicKey` + `sm2p256v1` + 65-byte uncompressed
+    /// on-curve non-identity point), `[0] IMPLICIT Attributes` TLV framing
+    /// (and single-`extensionRequest` `Extensions` framing, keeping attribute
+    /// values and `extnValue` payloads raw), `signatureAlgorithm`
+    /// (`sm2-sign-with-sm3`, absent or `NULL` parameters), and outer
+    /// `signature` `BIT STRING` framing (`unused_bits == 0`, non-empty
+    /// payload, no trailing bytes).
+    ///
+    /// Returns `None` when any of the checks above fail (single opaque failure
+    /// shape per the failure-mode invariant). Does **not** decode the inner
+    /// `SEQUENCE { r, s }` signature DER or verify the self-signature; call
+    /// [`Self::verify_signature`] or [`Self::verify_signature_with_id`]
+    /// afterwards.
     #[must_use]
     pub fn from_der(der: &[u8]) -> Option<Self> {
         let (csr, rest) = reader::read_sequence(der)?;
@@ -557,8 +575,12 @@ impl CertificationRequest {
 
     /// Decode a PEM-armored PKCS#10 CSR (`-----BEGIN CERTIFICATE REQUEST-----`).
     ///
-    /// Returns `None` on invalid PEM, wrong label, or malformed/out-of-profile
-    /// DER. Does **not** verify the self-signature.
+    /// Rejects invalid PEM, wrong labels (including legacy
+    /// `"NEW CERTIFICATE REQUEST"`), and DER failing [`Self::from_der`]'s
+    /// structural/SPKI boundary checks with `None`. Does **not** parse
+    /// interior `subject` RDNs, decode inner `SEQUENCE { r, s }` signature
+    /// bytes, or verify the self-signature; call [`Self::verify_signature`] or
+    /// [`Self::verify_signature_with_id`] afterwards.
     #[must_use]
     pub fn from_pem(pem_str: &str) -> Option<Self> {
         let der = pem::decode(pem_str, PEM_LABEL).ok()?;
@@ -607,6 +629,9 @@ impl CertificationRequest {
 
     /// The subject `Name` as its full raw DER `SEQUENCE` TLV, matching
     /// [`super::Certificate::subject_raw`].
+    ///
+    /// Parse validates only the outer `SEQUENCE` TLV framing; interior
+    /// RDNs/AVAs are uninterpreted and returned verbatim.
     #[must_use]
     pub fn subject_raw(&self) -> &[u8] {
         &self.subject
@@ -614,6 +639,11 @@ impl CertificationRequest {
 
     /// Raw content bytes inside the `[0] IMPLICIT Attributes` container
     /// (empty slice when the CSR carries no attributes).
+    ///
+    /// Parse validates `Attribute` (`OID` + `SET` of TLVs) framing and rejects
+    /// duplicate `extensionRequest` attributes, while individual attribute
+    /// values (other than `extensionRequest` outer/element framing) remain
+    /// uninterpreted.
     #[must_use]
     pub fn attributes_raw(&self) -> &[u8] {
         &self.attributes
@@ -621,13 +651,22 @@ impl CertificationRequest {
 
     /// The requested X.509 `Extensions` SEQUENCE TLV extracted from an RFC 2985
     /// `extensionRequest` attribute (`1.2.840.113549.1.9.14`), if present.
+    ///
+    /// Parse validates `Extension` (`OID` + optional `BOOLEAN` + `OCTET STRING`)
+    /// framing one level deep; individual `extnValue` payloads are kept raw
+    /// (`keyUsage` is parsed on demand by [`Self::key_usage`]).
     #[must_use]
     pub fn extension_request_raw(&self) -> Option<&[u8]> {
         self.extension_request.as_deref()
     }
 
-    /// Raw DER signature bytes (`SEQUENCE { r, s }`) carried inside the outer
-    /// `signature` `BIT STRING`.
+    /// Raw payload bytes carried inside the outer `signature` `BIT STRING`
+    /// (`unused_bits == 0`, non-empty).
+    ///
+    /// Parse validates only the outer `BIT STRING` framing — these bytes are
+    /// **not** decoded as `SEQUENCE { r, s }` or cryptographically verified
+    /// until [`Self::verify_signature`] or [`Self::verify_signature_with_id`]
+    /// succeeds.
     #[must_use]
     pub fn signature_raw(&self) -> &[u8] {
         &self.sig
@@ -998,5 +1037,56 @@ JVR2
         assert_eq!(pk_bytes[0], 0x04);
         assert_eq!(pk_bytes[1], 0x5F);
         assert_eq!(pk_bytes[64], 0x82);
+    }
+
+    #[test]
+    fn csr_key_usage_rejects_illegal_bit_string_padding() {
+        let mut rng = SysRng;
+        let key = Sm2PrivateKey::generate(&mut rng).expect("keygen");
+        let spki_der = spki::encode(&key.public_key());
+
+        // Build an extensionRequest carrying keyUsage = 03 02 07 FF (unused=7,
+        // non-zero padding bits 0x7F violating X.690 §11.2.1).
+        let mut ext_body = Vec::new();
+        write_extension(
+            &mut ext_body,
+            oid::KEY_USAGE,
+            true,
+            &[0x03, 0x02, 0x07, 0xFF],
+        );
+        let mut exts_seq = Vec::new();
+        writer::write_sequence(&mut exts_seq, &ext_body);
+        let mut attr_body = Vec::new();
+        writer::write_oid(&mut attr_body, oid::EXTENSION_REQUEST);
+        writer::write_set(&mut attr_body, &exts_seq);
+        let mut attrs_content = Vec::new();
+        writer::write_sequence(&mut attrs_content, &attr_body);
+
+        let mut cri_body = Vec::new();
+        writer::write_integer(&mut cri_body, &[CSR_VERSION_V1]);
+        writer::write_sequence(&mut cri_body, &[]);
+        cri_body.extend_from_slice(&spki_der);
+        writer::write_context_tagged_explicit(&mut cri_body, 0, &attrs_content);
+        let mut cri = Vec::new();
+        writer::write_sequence(&mut cri, &cri_body);
+
+        let sig = sign_with_id(&key, DEFAULT_SIGNER_ID, &cri, &mut rng).expect("sign");
+        let mut alg_body = Vec::new();
+        writer::write_oid(&mut alg_body, oid::SM2_SIGN_WITH_SM3);
+        let mut alg = Vec::new();
+        writer::write_sequence(&mut alg, &alg_body);
+        let mut outer_body = Vec::new();
+        outer_body.extend_from_slice(&cri);
+        outer_body.extend_from_slice(&alg);
+        writer::write_bit_string(&mut outer_body, 0, &sig);
+        let mut csr_der = Vec::new();
+        writer::write_sequence(&mut csr_der, &outer_body);
+
+        // Extension payloads are kept raw at parse time, so from_der succeeds,
+        // while key_usage() rejects the illegal BIT STRING padding with None.
+        let parsed = CertificationRequest::from_der(&csr_der).expect("CSR parses structurally");
+        assert!(parsed.verify_signature());
+        assert!(parsed.extension_request_raw().is_some());
+        assert!(parsed.key_usage().is_none());
     }
 }

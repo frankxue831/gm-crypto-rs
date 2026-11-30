@@ -62,6 +62,17 @@
 //! Rust panics unwinding into C are undefined behaviour; on panic
 //! we convert to a non-zero return. Per the failure-mode invariant,
 //! the C caller cannot distinguish panic from other failure modes.
+//!
+//! # Caller-supplied RNG callback
+//!
+//! Entry points ending in `_with_rng` or `_with_id_and_rng` accept a
+//! [`gmcrypto_rng_callback`] function pointer plus an opaque `context`.
+//! Before returning `0` (success), the callback MUST fill all `buf_len` bytes
+//! of `buf` with cryptographically secure random bytes. While the callback
+//! runs, re-entrancy into `gmcrypto-c` is forbidden, and every handle and
+//! input slice borrowed by the enclosing `*_with_rng` call (builders, keys,
+//! responder handles, explicit signer IDs, messages, plaintexts, peer points)
+//! MUST remain valid, unmodified, and non-overlapping with `buf`.
 
 #![warn(missing_docs)]
 #![allow(clippy::missing_safety_doc)]
@@ -72,8 +83,8 @@
 // v0.4 W4 / Q4.7 — this is the FFI shim crate; raw-pointer
 // dereferencing and `Box::from_raw` are inherent. The raw-pointer
 // primitives (slice reconstruction and `ptr::write`) are localized
-// to documented helpers (`try_slice`, `try_slice_mut`,
-// `write_output`, `collect_cert_refs`); the `Box::from_raw`,
+// to documented helpers (`try_slice`, `try_inout_slice_mut`,
+// `write_exact`, `write_output`, `collect_cert_refs`); the `Box::from_raw`,
 // `&*`/`&mut *`, and `as_ref` deref blocks each carry an inline
 // `// SAFETY:` comment naming the caller-side preconditions, and
 // helper call-sites rely on the helper's documented contract rather
@@ -354,32 +365,74 @@ unsafe fn try_slice<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     }
 }
 
-/// Reconstruct a `&mut [u8]` from a `(ptr, len)` pair.
+/// Reconstruct a `&mut [u8]` from a `(ptr, len)` pair for genuinely
+/// **in-place read+write** caller buffers (such as SM4 block and XTS
+/// multi-sector transforms).
+///
+/// **Never** use this helper for write-only output buffers (`malloc` or
+/// uninitialized C stack arrays): `slice::from_raw_parts_mut` requires all
+/// `len` bytes to be already initialized before the slice is created. Use
+/// [`write_exact`] / [`write_output`] for write-only outputs instead.
 ///
 /// # Safety
-/// - `ptr` must be valid for read+write of `len` bytes, OR `len == 0`.
-/// - The memory must not be aliased.
+/// - `ptr` must point to `len` consecutive **already-initialized** bytes valid
+///   for both reads and writes, OR `len == 0`.
+/// - The memory must not be aliased for the lifetime of the returned slice.
 #[allow(unsafe_code)]
-unsafe fn try_slice_mut<'a>(ptr: *mut u8, len: usize) -> Option<&'a mut [u8]> {
+unsafe fn try_inout_slice_mut<'a>(ptr: *mut u8, len: usize) -> Option<&'a mut [u8]> {
     if len == 0 {
         Some(&mut [])
     } else if ptr.is_null() {
         None
     } else {
-        // SAFETY: caller guarantees ptr is valid + unaliased.
+        // SAFETY: caller guarantees `ptr` points to `len` initialized bytes
+        // valid for read+write and unaliased.
         Some(unsafe { slice::from_raw_parts_mut(ptr, len) })
     }
+}
+
+/// Copy `bytes` into a write-only caller output buffer `out` that is NOT
+/// required to be initialized beforehand (C `malloc` or uninitialized stack
+/// storage). Never constructs `&mut [u8]` over caller memory.
+///
+/// Returns [`GMCRYPTO_OK`] immediately when `bytes.is_empty()` without
+/// dereferencing `out`; returns [`GMCRYPTO_ERR`] when `!bytes.is_empty()` and
+/// `out.is_null()`.
+///
+/// # Safety
+/// - When `!bytes.is_empty()` and `!out.is_null()`, `out` must be valid for
+///   writes of `bytes.len()` bytes and must not overlap `bytes`.
+#[allow(unsafe_code)]
+unsafe fn write_exact(bytes: &[u8], out: *mut u8) -> c_int {
+    if bytes.is_empty() {
+        return GMCRYPTO_OK;
+    }
+    if out.is_null() {
+        return GMCRYPTO_ERR;
+    }
+    // SAFETY: `out` is non-null and valid for `bytes.len()` writes per caller
+    // contract; `bytes` resides in a disjoint Rust buffer/allocation and does
+    // not overlap `out`.
+    unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) };
+    GMCRYPTO_OK
 }
 
 /// Write a slice into a caller-supplied `(out, out_capacity,
 /// out_actual_len)` buffer per the v0.4 W4 / Q4.13 convention.
 /// Returns [`GMCRYPTO_OK`] on success or [`GMCRYPTO_ERR`] if the
 /// buffer is too small (and writes the required length to
-/// `*out_actual_len`).
+/// `*out_actual_len` without modifying `out`).
+///
+/// Never constructs `&mut [u8]` over `out`, so uninitialized C buffers
+/// (`malloc`, uninitialized stack arrays) are sound under Rust 1.87.
 ///
 /// # Safety
-/// - `out` valid for `out_capacity` bytes (or `out_capacity == 0`).
-/// - `out_actual_len` is a valid `*mut usize`.
+/// - When `!bytes.is_empty()`, `bytes.len() <= out_capacity`, and
+///   `!out.is_null()`, `out` must be valid for writes of `bytes.len()` bytes
+///   and must not overlap `bytes` (every caller passes either a local Rust
+///   buffer or a private `Vec<u8>` owned inside an opaque handle whose interior
+///   address is never exposed across FFI).
+/// - `out_actual_len` must be NULL or valid for one `usize` write.
 #[allow(unsafe_code)]
 unsafe fn write_output(
     bytes: &[u8],
@@ -390,23 +443,14 @@ unsafe fn write_output(
     if out_actual_len.is_null() {
         return GMCRYPTO_ERR;
     }
-    // SAFETY: caller-asserted non-null.
+    // SAFETY: `out_actual_len` verified non-null above.
     unsafe { ptr::write(out_actual_len, bytes.len()) };
     if bytes.len() > out_capacity {
         return GMCRYPTO_ERR;
     }
-    if bytes.is_empty() {
-        return GMCRYPTO_OK;
-    }
-    // SAFETY: out valid for at least `bytes.len() <= out_capacity` bytes.
-    let dst = unsafe { try_slice_mut(out, bytes.len()) };
-    match dst {
-        Some(d) => {
-            d.copy_from_slice(bytes);
-            GMCRYPTO_OK
-        }
-        None => GMCRYPTO_ERR,
-    }
+    // SAFETY: `bytes.len() <= out_capacity` checked above; forwarded
+    // non-overlap + writable-buffer contract.
+    unsafe { write_exact(bytes, out) }
 }
 
 /// Catch any panic and convert to a [`GMCRYPTO_ERR`] return. Per the
@@ -460,13 +504,13 @@ pub unsafe extern "C" fn gmcrypto_sm3_hash(
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
-        let out = match unsafe { try_slice_mut(out_digest, GMCRYPTO_SM3_DIGEST_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if out_digest.is_null() {
+            return GMCRYPTO_ERR;
+        }
         let digest = sm3_hash(input);
-        out.copy_from_slice(&digest);
-        GMCRYPTO_OK
+        // SAFETY: `out_digest` is non-null and valid for 32 writes; `digest`
+        // is a local stack array disjoint from caller memory.
+        unsafe { write_exact(&digest, out_digest) }
     })
 }
 
@@ -523,13 +567,13 @@ pub unsafe extern "C" fn gmcrypto_sm3_finalize(
         // ownership before validating `out_digest` so the handle is freed
         // even on output error.
         let boxed = unsafe { Box::from_raw(hasher) };
-        let out = match unsafe { try_slice_mut(out_digest, GMCRYPTO_SM3_DIGEST_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if out_digest.is_null() {
+            return GMCRYPTO_ERR;
+        }
         let digest = boxed.inner.finalize();
-        out.copy_from_slice(&digest);
-        GMCRYPTO_OK
+        // SAFETY: `out_digest` is non-null and valid for 32 writes; `digest`
+        // is a local stack array disjoint from caller memory.
+        unsafe { write_exact(&digest, out_digest) }
     })
 }
 
@@ -568,13 +612,13 @@ pub unsafe extern "C" fn gmcrypto_hmac_sm3(
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
-        let out = match unsafe { try_slice_mut(out_tag, GMCRYPTO_SM3_DIGEST_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if out_tag.is_null() {
+            return GMCRYPTO_ERR;
+        }
         let tag = hmac_sm3(k, m);
-        out.copy_from_slice(&tag);
-        GMCRYPTO_OK
+        // SAFETY: `out_tag` is non-null and valid for 32 writes; `tag` is a
+        // local stack array disjoint from caller memory.
+        unsafe { write_exact(&tag, out_tag) }
     })
 }
 
@@ -635,13 +679,13 @@ pub unsafe extern "C" fn gmcrypto_hmac_sm3_finalize(
         // take ownership before validating `out_tag` so the handle is freed
         // even on output error.
         let boxed = unsafe { Box::from_raw(mac) };
-        let out = match unsafe { try_slice_mut(out_tag, GMCRYPTO_SM3_DIGEST_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if out_tag.is_null() {
+            return GMCRYPTO_ERR;
+        }
         let tag = boxed.inner.finalize();
-        out.copy_from_slice(&tag);
-        GMCRYPTO_OK
+        // SAFETY: `out_tag` is non-null and valid for 32 writes; `tag` is a
+        // local stack array disjoint from caller memory.
+        unsafe { write_exact(&tag, out_tag) }
     })
 }
 
@@ -717,14 +761,21 @@ pub unsafe extern "C" fn gmcrypto_pbkdf2_hmac_sm3(
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
-        let o = match unsafe { try_slice_mut(out, out_len) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
-        match pbkdf2_hmac_sm3(p, s, iterations, o) {
-            Some(()) => GMCRYPTO_OK,
-            None => GMCRYPTO_ERR,
+        let max_dklen = (GMCRYPTO_SM3_DIGEST_SIZE as u64) * u64::from(u32::MAX);
+        if iterations == 0 || out_len == 0 || out.is_null() || (out_len as u64) > max_dklen {
+            return GMCRYPTO_ERR;
         }
+        let mut derived = vec![0u8; out_len];
+        let rc = match pbkdf2_hmac_sm3(p, s, iterations, &mut derived) {
+            Some(()) => {
+                // SAFETY: `out` is non-null and valid for `out_len` writes;
+                // `derived` is a freshly allocated disjoint Rust buffer.
+                unsafe { write_exact(&derived, out) }
+            }
+            None => GMCRYPTO_ERR,
+        };
+        derived.zeroize();
+        rc
     })
 }
 
@@ -760,14 +811,15 @@ pub unsafe extern "C" fn gmcrypto_hkdf_sm3_extract(
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
-        let out = match unsafe { try_slice_mut(out_prk, GMCRYPTO_SM3_DIGEST_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if out_prk.is_null() {
+            return GMCRYPTO_ERR;
+        }
         let mut prk = hkdf_sm3_extract(s, i);
-        out.copy_from_slice(&prk);
+        // SAFETY: `out_prk` is non-null and valid for 32 writes; `prk` is a
+        // local stack array disjoint from caller memory.
+        let rc = unsafe { write_exact(&prk, out_prk) };
         prk.zeroize();
-        GMCRYPTO_OK
+        rc
     })
 }
 
@@ -802,18 +854,21 @@ pub unsafe extern "C" fn gmcrypto_hkdf_sm3_expand(
         if out.is_null() || out_len == 0 || out_len > HKDF_SM3_MAX_OUTPUT {
             return GMCRYPTO_ERR;
         }
-        let dst = match unsafe { try_slice_mut(out, out_len) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
         let mut prk_arr = [0u8; GMCRYPTO_SM3_DIGEST_SIZE];
         prk_arr.copy_from_slice(p);
-        let result = hkdf_sm3_expand(&prk_arr, inf, dst);
+        let mut derived = vec![0u8; out_len];
+        let result = hkdf_sm3_expand(&prk_arr, inf, &mut derived);
         prk_arr.zeroize();
-        match result {
-            Some(()) => GMCRYPTO_OK,
+        let rc = match result {
+            Some(()) => {
+                // SAFETY: `out` is non-null and valid for `out_len` writes;
+                // `derived` is a freshly allocated disjoint Rust buffer.
+                unsafe { write_exact(&derived, out) }
+            }
             None => GMCRYPTO_ERR,
-        }
+        };
+        derived.zeroize();
+        rc
     })
 }
 
@@ -855,14 +910,17 @@ pub unsafe extern "C" fn gmcrypto_hkdf_sm3(
         if out.is_null() || out_len == 0 || out_len > HKDF_SM3_MAX_OUTPUT {
             return GMCRYPTO_ERR;
         }
-        let dst = match unsafe { try_slice_mut(out, out_len) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
-        match hkdf_sm3(s, i, inf, dst) {
-            Some(()) => GMCRYPTO_OK,
+        let mut derived = vec![0u8; out_len];
+        let rc = match hkdf_sm3(s, i, inf, &mut derived) {
+            Some(()) => {
+                // SAFETY: `out` is non-null and valid for `out_len` writes;
+                // `derived` is a freshly allocated disjoint Rust buffer.
+                unsafe { write_exact(&derived, out) }
+            }
             None => GMCRYPTO_ERR,
-        }
+        };
+        derived.zeroize();
+        rc
     })
 }
 
@@ -903,7 +961,8 @@ pub unsafe extern "C" fn gmcrypto_sm4_encrypt_block(
         if cipher.is_null() {
             return GMCRYPTO_ERR;
         }
-        let b = match unsafe { try_slice_mut(block, GMCRYPTO_SM4_BLOCK_SIZE) } {
+        // SAFETY: `block` is an initialized 16-byte in-place read+write buffer.
+        let b = match unsafe { try_inout_slice_mut(block, GMCRYPTO_SM4_BLOCK_SIZE) } {
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
@@ -934,7 +993,8 @@ pub unsafe extern "C" fn gmcrypto_sm4_decrypt_block(
         if cipher.is_null() {
             return GMCRYPTO_ERR;
         }
-        let b = match unsafe { try_slice_mut(block, GMCRYPTO_SM4_BLOCK_SIZE) } {
+        // SAFETY: `block` is an initialized 16-byte in-place read+write buffer.
+        let b = match unsafe { try_inout_slice_mut(block, GMCRYPTO_SM4_BLOCK_SIZE) } {
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
@@ -1322,13 +1382,9 @@ fn sm4_ctr_oneshot(
         if input_len == 0 {
             return GMCRYPTO_OK;
         }
-        if input_len > out.capacity {
+        if input_len > out.capacity || out.ptr.is_null() {
             return GMCRYPTO_ERR;
         }
-        let dst = match unsafe { try_slice_mut(out.ptr, input_len) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
         let k_arr: &[u8; GMCRYPTO_SM4_KEY_SIZE] = match k.try_into() {
             Ok(a) => a,
             Err(_) => return GMCRYPTO_ERR,
@@ -1338,9 +1394,11 @@ fn sm4_ctr_oneshot(
             Err(_) => return GMCRYPTO_ERR,
         };
         let mut out_vec = op(k_arr, iv_arr, src);
-        dst.copy_from_slice(&out_vec);
+        // SAFETY: `out.ptr` verified non-null and `out.capacity >= input_len`;
+        // `out_vec` is a freshly allocated disjoint Rust buffer.
+        let rc = unsafe { write_exact(&out_vec, out.ptr) };
         out_vec.zeroize();
-        GMCRYPTO_OK
+        rc
     })
 }
 
@@ -1467,18 +1525,19 @@ pub unsafe extern "C" fn gmcrypto_sm4_ctr_cipher_update(
         if data_len == 0 {
             return GMCRYPTO_OK;
         }
-        if data_len > out_capacity {
+        if data_len > out_capacity || out.is_null() {
             return GMCRYPTO_ERR;
         }
-        let dst = match unsafe { try_slice_mut(out, data_len) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
-        // SAFETY: `cipher` non-null per check above; `input` and `dst` are
-        // disjoint and exact length `data_len`.
+        // SAFETY: `cipher` non-null per check above; caller guarantees unique
+        // access for the duration of this call.
         let c = unsafe { &mut *cipher };
-        c.inner.update(input, dst);
-        GMCRYPTO_OK
+        let mut chunk_out = vec![0u8; data_len];
+        c.inner.update(input, &mut chunk_out);
+        // SAFETY: `out` verified non-null and `out_capacity >= data_len`;
+        // `chunk_out` is a freshly allocated disjoint Rust buffer.
+        let rc = unsafe { write_exact(&chunk_out, out) };
+        chunk_out.zeroize();
+        rc
     })
 }
 
@@ -1547,11 +1606,9 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encrypt(
             Ok(a) => a,
             Err(_) => return GMCRYPTO_ERR,
         };
-        // SAFETY: caller guarantees `tag_out` is valid for 16 bytes.
-        let tag_dst = match unsafe { try_slice_mut(tag_out, GMCRYPTO_SM4_BLOCK_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if tag_out.is_null() {
+            return GMCRYPTO_ERR;
+        }
         // `None` only when `pt_len > 2^36 − 32` (the GCM keystream
         // ceiling). Collapses to the single error code like every other
         // failure path.
@@ -1564,8 +1621,9 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encrypt(
         if rc != GMCRYPTO_OK {
             return rc;
         }
-        tag_dst.copy_from_slice(&tag);
-        GMCRYPTO_OK
+        // SAFETY: `tag_out` verified non-null and valid for 16 writes; `tag`
+        // is a local stack array disjoint from caller memory.
+        unsafe { write_exact(&tag, tag_out) }
     })
 }
 
@@ -1670,11 +1728,9 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encrypt_with_tag_len(
             Ok(a) => a,
             Err(_) => return GMCRYPTO_ERR,
         };
-        // SAFETY: caller guarantees `tag_out` is valid for `tag_len` bytes.
-        let tag_dst = match unsafe { try_slice_mut(tag_out, tag_len) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if tag_out.is_null() {
+            return GMCRYPTO_ERR;
+        }
         // `None` only when `pt_len > 2^36 − 32` (the GCM keystream
         // ceiling). Collapses to the single error code.
         let (ciphertext, tag) = match mode_gcm::encrypt_with_tag_len(k_arr, n, a, p, tl) {
@@ -1686,8 +1742,9 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encrypt_with_tag_len(
         if rc != GMCRYPTO_OK {
             return rc;
         }
-        tag_dst.copy_from_slice(&tag);
-        GMCRYPTO_OK
+        // SAFETY: `tag_out` verified non-null and valid for `tag.len()` writes;
+        // `tag` is a locally allocated disjoint Rust buffer.
+        unsafe { write_exact(&tag, tag_out) }
     })
 }
 
@@ -2014,8 +2071,8 @@ pub unsafe extern "C" fn gmcrypto_sm4_xts_encrypt_sectors(
             Ok(a) => a,
             Err(_) => return GMCRYPTO_ERR,
         };
-        // SAFETY: buf valid for read+write of buf_len bytes, or buf_len == 0.
-        let Some(b) = (unsafe { try_slice_mut(buf, buf_len) }) else {
+        // SAFETY: `buf` is an initialized in-place read+write buffer of `buf_len` bytes, or `buf_len == 0`.
+        let Some(b) = (unsafe { try_inout_slice_mut(buf, buf_len) }) else {
             key_owned.zeroize();
             return GMCRYPTO_ERR;
         };
@@ -2053,8 +2110,8 @@ pub unsafe extern "C" fn gmcrypto_sm4_xts_decrypt_sectors(
             Ok(a) => a,
             Err(_) => return GMCRYPTO_ERR,
         };
-        // SAFETY: buf valid for read+write of buf_len bytes, or buf_len == 0.
-        let Some(b) = (unsafe { try_slice_mut(buf, buf_len) }) else {
+        // SAFETY: `buf` is an initialized in-place read+write buffer of `buf_len` bytes, or `buf_len == 0`.
+        let Some(b) = (unsafe { try_inout_slice_mut(buf, buf_len) }) else {
             key_owned.zeroize();
             return GMCRYPTO_ERR;
         };
@@ -2167,14 +2224,13 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_finalize(
         // SAFETY: enc came from Box::into_raw; take ownership + free
         // (consumed even if tag_out is invalid, per the CBC precedent).
         let boxed = unsafe { Box::from_raw(enc) };
+        if tag_out.is_null() {
+            return GMCRYPTO_ERR;
+        }
         let tag = boxed.inner.finalize();
-        // SAFETY: caller guarantees tag_out valid for 16 bytes.
-        let tag_dst = match unsafe { try_slice_mut(tag_out, GMCRYPTO_SM4_BLOCK_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
-        tag_dst.copy_from_slice(&tag);
-        GMCRYPTO_OK
+        // SAFETY: `tag_out` verified non-null and valid for 16 writes; `tag`
+        // is a local stack array disjoint from caller memory.
+        unsafe { write_exact(&tag, tag_out) }
     })
 }
 
@@ -2746,13 +2802,9 @@ pub unsafe extern "C" fn gmcrypto_sm2_privkey_to_sec1_be(
     out: *mut u8,
 ) -> c_int {
     ffi_guard(|| {
-        if key.is_null() {
+        if key.is_null() || out.is_null() {
             return GMCRYPTO_ERR;
         }
-        let o = match unsafe { try_slice_mut(out, GMCRYPTO_SM2_SCALAR_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
         // SAFETY: `key` is non-null per the check above; shared
         // borrow for the duration of the call.
         let k = unsafe { &*key };
@@ -2760,12 +2812,13 @@ pub unsafe extern "C" fn gmcrypto_sm2_privkey_to_sec1_be(
         // `#[doc(hidden)] pub fn to_sec1_be(&self)` (now SemVer-
         // stable). The FFI symbol name keeps the `sec1` suffix for
         // C ABI backcompat.
-        let bytes = k.inner.to_bytes_be();
-        o.copy_from_slice(&bytes);
-        // The caller is responsible for zeroizing `out`. The
-        // temporary `bytes` is a `[u8; 32]` on the stack; Rust's
-        // stack lifetime is the wipe boundary.
-        GMCRYPTO_OK
+        let mut bytes = k.inner.to_bytes_be();
+        // SAFETY: `out` verified non-null and valid for 32 writes; `bytes` is
+        // a local stack array disjoint from caller memory.
+        let rc = unsafe { write_exact(&bytes, out) };
+        bytes.zeroize();
+        // The caller is responsible for zeroizing `out`.
+        rc
     })
 }
 
@@ -2807,19 +2860,16 @@ pub unsafe extern "C" fn gmcrypto_sm2_pubkey_to_sec1_uncompressed(
     out: *mut u8,
 ) -> c_int {
     ffi_guard(|| {
-        if key.is_null() {
+        if key.is_null() || out.is_null() {
             return GMCRYPTO_ERR;
         }
-        let o = match unsafe { try_slice_mut(out, GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
         // SAFETY: `key` is non-null per the check above; shared
         // borrow for the duration of the call.
         let k = unsafe { &*key };
         let bytes = k.inner.to_sec1_uncompressed();
-        o.copy_from_slice(&bytes);
-        GMCRYPTO_OK
+        // SAFETY: `out` verified non-null and valid for 65 writes; `bytes` is
+        // a local stack array disjoint from caller memory.
+        unsafe { write_exact(&bytes, out) }
     })
 }
 
@@ -2835,20 +2885,16 @@ pub unsafe extern "C" fn gmcrypto_sm2_pubkey_to_sec1_compressed(
     out: *mut u8,
 ) -> c_int {
     ffi_guard(|| {
-        if key.is_null() {
+        if key.is_null() || out.is_null() {
             return GMCRYPTO_ERR;
         }
-        // SAFETY: caller guarantees `out` is valid for 33 writes.
-        let o = match unsafe { try_slice_mut(out, GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
         // SAFETY: `key` is non-null per the check above; shared
         // borrow for the duration of the call.
         let k = unsafe { &*key };
         let bytes = k.inner.to_sec1_compressed();
-        o.copy_from_slice(&bytes);
-        GMCRYPTO_OK
+        // SAFETY: `out` verified non-null and valid for 33 writes; `bytes` is
+        // a local stack array disjoint from caller memory.
+        unsafe { write_exact(&bytes, out) }
     })
 }
 
@@ -3108,18 +3154,34 @@ pub unsafe extern "C" fn gmcrypto_sm2_encrypt(
 //     `GMCRYPTO_ERR` (or `NULL` for handle constructors).
 //   - The `context` pointer is opaque to gmcrypto-c — callers stash
 //     HSM session handles, SDF/SKF context, whatever is needed.
-//   - Callbacks MUST NOT call back into gmcrypto-c (no re-entrancy).
-//     The Rust `Rng` adapter does not hold any locks across the
-//     callback; re-entrancy is technically safe but policy is "don't"
-//     for clarity; no runtime re-entrancy check is performed.
-//   - The buffer MUST be fully filled with `buf_len` random bytes
-//     before the callback returns 0. Partial fills are caller error
-//     and will produce incorrect cryptographic output.
+//   - Callbacks MUST NOT call back into gmcrypto-c (no re-entrancy), and MUST
+//     NOT mutate, alias with `buf`, or free any handle or input slice borrowed
+//     by the enclosing `*_with_rng` call (live Rust `&` / `&mut` borrows span
+//     the callback invocation, so violating this is aliasing/UAF UB).
+//   - The buffer MUST be fully filled with `buf_len` cryptographically secure
+//     random bytes before the callback returns 0. Partial or predictable fills
+//     break SM2 key/nonce/IV security.
 // ============================================================
 
-/// C ABI function pointer for caller-supplied RNG. Returns `0` on
-/// success and non-zero on failure. See module-level docs for the
-/// full contract.
+/// C ABI function pointer for caller-supplied RNG.
+///
+/// - **Return codes:** return `0` on success and any non-zero value on failure.
+///   A non-zero return causes the enclosing `*_with_rng` / `*_with_id_and_rng`
+///   call to fail with [`GMCRYPTO_ERR`] (or `NULL` for handle constructors),
+///   indistinguishable from other failure modes.
+/// - **Cryptographic randomness & full fill:** before returning `0`, the
+///   callback MUST completely fill `buf[0..buf_len]` with `buf_len`
+///   cryptographically secure random bytes (`buf_len == 0` requires no writes).
+///   Partial fills or predictable/non-cryptographic bytes compromise SM2
+///   key/nonce/IV security (nonce reuse or bias leaks the SM2 private key).
+/// - **No re-entrancy:** the callback MUST NOT call any `gmcrypto_*` function
+///   while executing.
+/// - **Borrowed inputs remain live and immutable:** all handles (such as
+///   `builder`, `key`, `public_key`, `responder`, `keys`) and input buffers
+///   (such as `id`, `signer_id`, `msg`, `pt`, `r_a`, `version`, `plaintext`)
+///   passed to the enclosing `*_with_rng` / `*_with_id_and_rng` call remain
+///   borrowed across the callback and MUST remain valid, unchanged, and
+///   disjoint from `buf` until the enclosing call returns.
 pub type gmcrypto_rng_callback =
     Option<unsafe extern "C" fn(context: *mut c_void, buf: *mut u8, buf_len: usize) -> c_int>;
 
@@ -3615,13 +3677,13 @@ pub unsafe extern "C" fn gmcrypto_sm2_hasher_finalize(
         // SAFETY: `hasher` came from `Box::into_raw`; take ownership before
         // validating `out_digest` so the handle is freed even on output error.
         let boxed = unsafe { Box::from_raw(hasher) };
+        if out_digest.is_null() {
+            return GMCRYPTO_ERR;
+        }
         let digest = boxed.inner.finalize();
-        let out = match unsafe { try_slice_mut(out_digest, GMCRYPTO_SM3_DIGEST_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
-        out.copy_from_slice(digest.as_bytes());
-        GMCRYPTO_OK
+        // SAFETY: `out_digest` verified non-null and valid for 32 writes;
+        // `digest` is a local value disjoint from caller memory.
+        unsafe { write_exact(digest.as_bytes(), out_digest) }
     })
 }
 
@@ -3834,19 +3896,32 @@ fn kx_to_array<const N: usize>(s: &[u8]) -> [u8; N] {
 
 /// Shared tail of the two initiator constructors: run the core
 /// state-machine (`new` → `produce_ephemeral`) and box the waiting
-/// state. `out_r_a` is the caller's already-validated 65-byte buffer.
-fn kx_initiator_build<R: rand_core::TryCryptoRng>(
+/// state.
+///
+/// # Safety
+/// `out_r_a` must be non-null and valid for 65 writes (need not be
+/// initialized beforehand).
+unsafe fn kx_initiator_build<R: rand_core::TryCryptoRng>(
     d: &Sm2PrivateKey,
     p_peer: &Sm2PublicKey,
     id_a: &[u8],
     id_b: &[u8],
     klen: usize,
-    out_r_a: &mut [u8],
+    out_r_a: *mut u8,
     rng: &mut R,
 ) -> Option<*mut gmcrypto_sm2_kx_initiator_t> {
     let initiator = InnerSm2KxInitiator::new(d, p_peer, id_a, id_b, klen).ok()?;
     let (r_a, waiting) = initiator.produce_ephemeral(rng).ok()?;
-    out_r_a.copy_from_slice(&r_a.to_bytes());
+    let r_a_bytes = r_a.to_bytes();
+    // SAFETY: caller guarantees `out_r_a` is non-null and valid for 65 writes;
+    // `r_a_bytes` is a local stack array disjoint from caller memory.
+    unsafe {
+        ptr::copy_nonoverlapping(
+            r_a_bytes.as_ptr(),
+            out_r_a,
+            GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE,
+        );
+    }
     Some(Box::into_raw(Box::new(gmcrypto_sm2_kx_initiator_t {
         inner: waiting,
         klen,
@@ -3925,21 +4000,25 @@ pub unsafe extern "C" fn gmcrypto_sm2_kx_initiator_new(
         let ida = unsafe { signer_id_or_default(id_a, id_a_len) }?;
         // SAFETY: as above.
         let idb = unsafe { signer_id_or_default(id_b, id_b_len) }?;
-        // SAFETY: caller guarantees `out_r_a` valid for 65 writes.
-        let out = unsafe { try_slice_mut(out_r_a, GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE) }?;
+        if out_r_a.is_null() {
+            return None;
+        }
         // SAFETY: non-null per the check above; valid handles per contract.
         let d = unsafe { &*local_privkey };
         // SAFETY: as above.
         let p = unsafe { &*peer_pubkey };
-        kx_initiator_build(
-            &d.inner,
-            &p.inner,
-            ida,
-            idb,
-            klen,
-            out,
-            &mut getrandom::SysRng,
-        )
+        // SAFETY: `out_r_a` verified non-null and valid for 65 writes per contract.
+        unsafe {
+            kx_initiator_build(
+                &d.inner,
+                &p.inner,
+                ida,
+                idb,
+                klen,
+                out_r_a,
+                &mut getrandom::SysRng,
+            )
+        }
     });
     match result {
         Ok(Some(p)) => p,
@@ -3980,8 +4059,9 @@ pub unsafe extern "C" fn gmcrypto_sm2_kx_initiator_new_with_rng(
         let ida = unsafe { signer_id_or_default(id_a, id_a_len) }?;
         // SAFETY: as above.
         let idb = unsafe { signer_id_or_default(id_b, id_b_len) }?;
-        // SAFETY: caller guarantees `out_r_a` valid for 65 writes.
-        let out = unsafe { try_slice_mut(out_r_a, GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE) }?;
+        if out_r_a.is_null() {
+            return None;
+        }
         // SAFETY: non-null per the check above; valid handles per contract.
         let d = unsafe { &*local_privkey };
         // SAFETY: as above.
@@ -3990,7 +4070,8 @@ pub unsafe extern "C" fn gmcrypto_sm2_kx_initiator_new_with_rng(
             callback,
             context: rng_context,
         };
-        kx_initiator_build(&d.inner, &p.inner, ida, idb, klen, out, &mut rng)
+        // SAFETY: `out_r_a` verified non-null and valid for 65 writes per contract.
+        unsafe { kx_initiator_build(&d.inner, &p.inner, ida, idb, klen, out_r_a, &mut rng) }
     });
     match result {
         Ok(Some(p)) => p,
@@ -4043,23 +4124,27 @@ pub unsafe extern "C" fn gmcrypto_sm2_kx_initiator_confirm(
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
-        let key_dst = match unsafe { try_slice_mut(key_out, klen) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
-        let sa_dst = match unsafe { try_slice_mut(out_s_a, GMCRYPTO_SM2_KX_CONFIRM_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if key_out.is_null() || out_s_a.is_null() {
+            return GMCRYPTO_ERR;
+        }
         let r_b_point = Sm2KxEphemeralPoint::from_bytes(&kx_to_array(rb));
         let s_b_tag = Sm2KxConfirm::from_bytes(&kx_to_array(sb));
         match inner.confirm(&r_b_point, &s_b_tag) {
             Ok((key, s_a)) => {
-                key_dst.copy_from_slice(key.as_bytes());
-                sa_dst.copy_from_slice(&s_a.to_bytes());
-                // `key` (Sm2SharedKey) drops here → the core zeroizes
-                // its copy; the caller owns the `key_out` bytes.
-                GMCRYPTO_OK
+                if key.as_bytes().len() != klen {
+                    return GMCRYPTO_ERR;
+                }
+                // SAFETY: `key_out` verified non-null and valid for `klen`
+                // writes; `key` is a disjoint Rust allocation.
+                if unsafe { write_exact(key.as_bytes(), key_out) } != GMCRYPTO_OK {
+                    return GMCRYPTO_ERR;
+                }
+                let sa_bytes = s_a.to_bytes();
+                // SAFETY: `out_s_a` verified non-null and valid for 32 writes;
+                // `sa_bytes` is a local stack array disjoint from caller memory.
+                // `key` (Sm2SharedKey) drops here → the core zeroizes its copy;
+                // the caller owns the `key_out` bytes.
+                unsafe { write_exact(&sa_bytes, out_s_a) }
             }
             Err(_) => GMCRYPTO_ERR,
         }
@@ -4168,21 +4253,19 @@ pub unsafe extern "C" fn gmcrypto_sm2_kx_responder_respond(
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
-        let rb_dst = match unsafe { try_slice_mut(out_r_b, GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
-        let sb_dst = match unsafe { try_slice_mut(out_s_b, GMCRYPTO_SM2_KX_CONFIRM_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if out_r_b.is_null() || out_s_b.is_null() {
+            return GMCRYPTO_ERR;
+        }
         // SAFETY: non-null per the check above; live handle per contract.
         let handle = unsafe { &mut *responder };
         match kx_respond(handle, &kx_to_array(ra), &mut getrandom::SysRng) {
             Some((rb, sb)) => {
-                rb_dst.copy_from_slice(&rb);
-                sb_dst.copy_from_slice(&sb);
-                GMCRYPTO_OK
+                // SAFETY: `out_r_b` and `out_s_b` verified non-null and valid
+                // for 65 / 32 writes; `rb`/`sb` are local stack arrays.
+                if unsafe { write_exact(&rb, out_r_b) } != GMCRYPTO_OK {
+                    return GMCRYPTO_ERR;
+                }
+                unsafe { write_exact(&sb, out_s_b) }
             }
             None => GMCRYPTO_ERR,
         }
@@ -4219,14 +4302,9 @@ pub unsafe extern "C" fn gmcrypto_sm2_kx_responder_respond_with_rng(
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
-        let rb_dst = match unsafe { try_slice_mut(out_r_b, GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
-        let sb_dst = match unsafe { try_slice_mut(out_s_b, GMCRYPTO_SM2_KX_CONFIRM_SIZE) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if out_r_b.is_null() || out_s_b.is_null() {
+            return GMCRYPTO_ERR;
+        }
         // SAFETY: non-null per the check above; live handle per contract.
         let handle = unsafe { &mut *responder };
         let mut rng = CallbackRng {
@@ -4235,9 +4313,12 @@ pub unsafe extern "C" fn gmcrypto_sm2_kx_responder_respond_with_rng(
         };
         match kx_respond(handle, &kx_to_array(ra), &mut rng) {
             Some((rb, sb)) => {
-                rb_dst.copy_from_slice(&rb);
-                sb_dst.copy_from_slice(&sb);
-                GMCRYPTO_OK
+                // SAFETY: `out_r_b` and `out_s_b` verified non-null and valid
+                // for 65 / 32 writes; `rb`/`sb` are local stack arrays.
+                if unsafe { write_exact(&rb, out_r_b) } != GMCRYPTO_OK {
+                    return GMCRYPTO_ERR;
+                }
+                unsafe { write_exact(&sb, out_s_b) }
             }
             None => GMCRYPTO_ERR,
         }
@@ -4278,18 +4359,20 @@ pub unsafe extern "C" fn gmcrypto_sm2_kx_responder_finish(
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
-        let key_dst = match unsafe { try_slice_mut(key_out, klen) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if key_out.is_null() {
+            return GMCRYPTO_ERR;
+        }
         let InnerKxResponderState::Waiting(waiting) = state else {
             return GMCRYPTO_ERR;
         };
         match (*waiting).finish(&Sm2KxConfirm::from_bytes(&kx_to_array(sa))) {
             Ok(key) => {
-                key_dst.copy_from_slice(key.as_bytes());
-                // `key` drops here → the core zeroizes its copy.
-                GMCRYPTO_OK
+                if key.as_bytes().len() != klen {
+                    return GMCRYPTO_ERR;
+                }
+                // SAFETY: `key_out` verified non-null and valid for `klen`
+                // writes; `key` is a disjoint Rust allocation (zeroized on drop).
+                unsafe { write_exact(key.as_bytes(), key_out) }
             }
             Err(_) => GMCRYPTO_ERR,
         }
@@ -4805,20 +4888,21 @@ pub unsafe extern "C" fn gmcrypto_tlcp_derive_master_secret(
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
-        let out_dst = match unsafe { try_slice_mut(out, 48) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
-        let Ok(out_arr): Result<&mut [u8; 48], _> = out_dst.try_into() else {
+        if out.is_null() {
             return GMCRYPTO_ERR;
-        };
+        }
+        let mut master = [0u8; 48];
         derive_master_secret(
             &kx_to_array::<48>(pm),
             &kx_to_array::<32>(cr),
             &kx_to_array::<32>(sr),
-            out_arr,
+            &mut master,
         );
-        GMCRYPTO_OK
+        // SAFETY: `out` verified non-null and valid for 48 writes; `master` is
+        // a local stack array disjoint from caller memory.
+        let rc = unsafe { write_exact(&master, out) };
+        master.zeroize();
+        rc
     })
 }
 
@@ -4847,17 +4931,24 @@ pub unsafe extern "C" fn gmcrypto_tlcp_derive_key_block(
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
-        let out_dst = match unsafe { try_slice_mut(out, out_len) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if out_len == 0 {
+            return GMCRYPTO_OK;
+        }
+        if out.is_null() {
+            return GMCRYPTO_ERR;
+        }
+        let mut kb = vec![0u8; out_len];
         derive_key_block(
             &kx_to_array::<48>(ms),
             &kx_to_array::<32>(cr),
             &kx_to_array::<32>(sr),
-            out_dst,
+            &mut kb,
         );
-        GMCRYPTO_OK
+        // SAFETY: `out` verified non-null and valid for `out_len` writes; `kb`
+        // is a freshly allocated disjoint Rust buffer.
+        let rc = unsafe { write_exact(&kb, out) };
+        kb.zeroize();
+        rc
     })
 }
 
@@ -4884,20 +4975,21 @@ pub unsafe extern "C" fn gmcrypto_tlcp_finished_verify_data(
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
-        let out_dst = match unsafe { try_slice_mut(out, 12) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
-        let Ok(out_arr): Result<&mut [u8; 12], _> = out_dst.try_into() else {
+        if out.is_null() {
             return GMCRYPTO_ERR;
-        };
+        }
+        let mut vd = [0u8; 12];
         finished_verify_data(
             &kx_to_array::<48>(ms),
             role,
             &kx_to_array::<32>(th),
-            out_arr,
+            &mut vd,
         );
-        GMCRYPTO_OK
+        // SAFETY: `out` verified non-null and valid for 12 writes; `vd` is a
+        // local stack array disjoint from caller memory.
+        let rc = unsafe { write_exact(&vd, out) };
+        vd.zeroize();
+        rc
     })
 }
 
@@ -4928,16 +5020,19 @@ pub unsafe extern "C" fn gmcrypto_sm2_kx_initiator_derive_unconfirmed(
             Some(s) => s,
             None => return GMCRYPTO_ERR,
         };
-        let key_dst = match unsafe { try_slice_mut(key_out, klen) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
-        };
+        if key_out.is_null() {
+            return GMCRYPTO_ERR;
+        }
         let r_b_point = Sm2KxEphemeralPoint::from_bytes(&kx_to_array(rb));
         // Stage: write the key only after the core call succeeds.
         match inner.derive_without_key_confirmation(&r_b_point) {
             Ok(key) => {
-                key_dst.copy_from_slice(key.as_bytes());
-                GMCRYPTO_OK
+                if key.as_bytes().len() != klen {
+                    return GMCRYPTO_ERR;
+                }
+                // SAFETY: `key_out` verified non-null and valid for `klen`
+                // writes; `key` is a disjoint Rust allocation (zeroized on drop).
+                unsafe { write_exact(key.as_bytes(), key_out) }
             }
             Err(_) => GMCRYPTO_ERR,
         }
@@ -4971,20 +5066,22 @@ fn kx_respond_unconfirmed<R: rand_core::TryCryptoRng>(
         Some(s) => s,
         None => return GMCRYPTO_ERR,
     };
-    let rb_dst = match unsafe { try_slice_mut(out_r_b, GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE) } {
-        Some(s) => s,
-        None => return GMCRYPTO_ERR,
-    };
-    let key_dst = match unsafe { try_slice_mut(key_out, klen) } {
-        Some(s) => s,
-        None => return GMCRYPTO_ERR,
-    };
+    if out_r_b.is_null() || key_out.is_null() {
+        return GMCRYPTO_ERR;
+    }
     let ra_point = Sm2KxEphemeralPoint::from_bytes(&kx_to_array(ra));
     match (*inner).respond_without_key_confirmation(&ra_point, rng) {
         Ok((r_b, key)) => {
-            rb_dst.copy_from_slice(&r_b.to_bytes());
-            key_dst.copy_from_slice(key.as_bytes());
-            GMCRYPTO_OK
+            if key.as_bytes().len() != klen {
+                return GMCRYPTO_ERR;
+            }
+            let rb_bytes = r_b.to_bytes();
+            // SAFETY: `out_r_b` and `key_out` verified non-null and valid for
+            // 65 / `klen` writes; `rb_bytes` and `key` are disjoint Rust storage.
+            if unsafe { write_exact(&rb_bytes, out_r_b) } != GMCRYPTO_OK {
+                return GMCRYPTO_ERR;
+            }
+            unsafe { write_exact(key.as_bytes(), key_out) }
         }
         Err(_) => GMCRYPTO_ERR,
     }
@@ -5606,9 +5703,11 @@ const _: () = assert!(GMCRYPTO_X509_KEY_USAGE_DECIPHER_ONLY == KeyUsage::DECIPHE
 /// Signing Request (RFC 2986 / GM/T 0015; v1.21).
 ///
 /// Construct via [`gmcrypto_x509_csr_from_der`] or
-/// [`gmcrypto_x509_csr_from_pem`] (which perform structural + SPKI validation
-/// only, without verifying the self-signature). Verify proof of possession
-/// with [`gmcrypto_x509_csr_verify_signature`] or
+/// [`gmcrypto_x509_csr_from_pem`] (which validate outer DER framing and the
+/// embedded SM2 SPKI only — they do not parse interior `subject` RDNs, decode
+/// inner `SEQUENCE { r, s }` signature bytes, or verify the self-signature).
+/// Verify signature encoding and proof of possession with
+/// [`gmcrypto_x509_csr_verify_signature`] or
 /// [`gmcrypto_x509_csr_verify_signature_with_id`], and release via
 /// [`gmcrypto_x509_csr_free`].
 pub struct gmcrypto_x509_csr_t {
@@ -5617,12 +5716,23 @@ pub struct gmcrypto_x509_csr_t {
 
 /// Strict-DER parse of an RFC 2986 SM2 PKCS#10 CSR (v1.21).
 ///
-/// Validates ASN.1 framing and the embedded SM2 `SubjectPublicKeyInfo`
-/// (65-byte uncompressed on-curve point), but does **not** verify the
-/// self-signature; call [`gmcrypto_x509_csr_verify_signature`] or
+/// **Validation boundary:** validates the outer `CertificationRequest`
+/// `SEQUENCE` (no trailing bytes), `certificationRequestInfo` `SEQUENCE` (no
+/// trailing fields), `version == 0` (`v1`), `subject` outer `SEQUENCE` TLV
+/// framing (without parsing or validating interior RDNs/AVAs), SM2
+/// `SubjectPublicKeyInfo` (`id-ecPublicKey` + `sm2p256v1` + 65-byte
+/// uncompressed on-curve non-identity point), `[0] IMPLICIT Attributes` TLV
+/// framing (plus single-`extensionRequest` `Extensions` framing, keeping
+/// attribute values and `extnValue` payloads uninterpreted),
+/// `signatureAlgorithm` (`sm2-sign-with-sm3`, parameters absent or `NULL`),
+/// and outer `signature` `BIT STRING` framing (`unused_bits == 0`, non-empty
+/// payload, no trailing bytes).
+///
+/// Does **not** decode the inner `SEQUENCE { r, s }` signature DER or verify
+/// the self-signature; call [`gmcrypto_x509_csr_verify_signature`] or
 /// [`gmcrypto_x509_csr_verify_signature_with_id`] afterwards. Returns `NULL`
-/// on any malformed or out-of-profile input. Caller MUST free via
-/// [`gmcrypto_x509_csr_free`].
+/// on NULL/invalid arguments or inputs failing the structural/SPKI checks
+/// above. Caller MUST free via [`gmcrypto_x509_csr_free`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_x509_csr_from_der(
     der: *const u8,
@@ -5645,8 +5755,13 @@ pub unsafe extern "C" fn gmcrypto_x509_csr_from_der(
 ///
 /// `pem` is a UTF-8 byte slice of length `pem_len` (need not be
 /// NUL-terminated). Rejects invalid UTF-8, wrong PEM labels (including legacy
-/// `"NEW CERTIFICATE REQUEST"`), and malformed DER with `NULL`. Does **not**
-/// verify the self-signature. Caller MUST free via [`gmcrypto_x509_csr_free`].
+/// `"NEW CERTIFICATE REQUEST"`), and DER failing
+/// [`gmcrypto_x509_csr_from_der`]'s structural/SPKI validation boundary with
+/// `NULL`. Does **not** parse interior `subject` RDNs, decode inner
+/// `SEQUENCE { r, s }` signature bytes, or verify the self-signature; call
+/// [`gmcrypto_x509_csr_verify_signature`] or
+/// [`gmcrypto_x509_csr_verify_signature_with_id`] afterwards. Caller MUST free
+/// via [`gmcrypto_x509_csr_free`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_x509_csr_from_pem(
     pem: *const u8,
@@ -5682,7 +5797,10 @@ pub unsafe extern "C" fn gmcrypto_x509_csr_free(csr: *mut gmcrypto_x509_csr_t) {
 /// # Safety
 ///
 /// Forwarded caller contract — `csr` is a valid handle or NULL; `out` is valid
-/// for `out_capacity` writes; `out_actual_len` is valid for one write.
+/// for `out_capacity` writes; `out_actual_len` is valid for one write. As in
+/// `x509_copy_out`, the source slice borrows a private `Vec<u8>` owned inside
+/// the opaque `csr` handle whose interior address is never exposed across FFI,
+/// so a valid caller buffer `out` cannot overlap it.
 unsafe fn csr_copy_out(
     csr: *const gmcrypto_x509_csr_t,
     get: impl Fn(&CertificationRequest) -> &[u8] + std::panic::UnwindSafe,
@@ -5846,7 +5964,10 @@ pub unsafe extern "C" fn gmcrypto_x509_csr_cri_raw(
 }
 
 /// Copy out the subject `Name` as its full raw DER SEQUENCE TLV (matching
-/// [`gmcrypto_x509_certificate_subject_raw`]; v1.21). Copy-out convention as
+/// [`gmcrypto_x509_certificate_subject_raw`]; v1.21).
+///
+/// Parse validates only the outer `SEQUENCE` TLV framing; interior RDNs/AVAs
+/// are uninterpreted and returned verbatim. Copy-out convention as
 /// [`gmcrypto_x509_csr_to_der`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_x509_csr_subject_raw(
@@ -5869,6 +5990,9 @@ pub unsafe extern "C" fn gmcrypto_x509_csr_subject_raw(
 
 /// Copy out the raw content bytes inside `[0] IMPLICIT Attributes` (v1.21).
 ///
+/// Parse validates `Attribute` (`OID` + `SET` of TLVs) framing and rejects
+/// duplicate `extensionRequest` attributes, while individual attribute values
+/// (other than `extensionRequest` outer/element framing) remain uninterpreted.
 /// When the CSR has empty attributes (`A0 00`), writes `0` to `*out_actual_len`
 /// and returns [`GMCRYPTO_OK`]. Copy-out convention otherwise as
 /// [`gmcrypto_x509_csr_to_der`].
@@ -5894,6 +6018,9 @@ pub unsafe extern "C" fn gmcrypto_x509_csr_attributes_raw(
 /// Copy out the requested X.509 `Extensions` SEQUENCE TLV extracted from an
 /// RFC 2985 `extensionRequest` attribute (`1.2.840.113549.1.9.14`; v1.21).
 ///
+/// Parse validates `Extension` (`OID` + optional `BOOLEAN` + `OCTET STRING`)
+/// framing one level deep; individual `extnValue` payloads are kept raw
+/// (`keyUsage` is parsed on demand by [`gmcrypto_x509_csr_key_usage`]).
 /// **`*out_actual_len == 0` with [`GMCRYPTO_OK`] means `extensionRequest` is
 /// absent** (matching [`gmcrypto_x509_certificate_extensions_raw`]). Copy-out
 /// convention otherwise as [`gmcrypto_x509_csr_to_der`].
@@ -5916,9 +6043,14 @@ pub unsafe extern "C" fn gmcrypto_x509_csr_extension_request_raw(
     }
 }
 
-/// Copy out the raw DER SM2 signature (`SEQUENCE { r, s }`) carried inside the
-/// outer `signature` `BIT STRING` (v1.21). Copy-out convention as
-/// [`gmcrypto_x509_csr_to_der`].
+/// Copy out the raw payload bytes carried inside the outer `signature`
+/// `BIT STRING` (`unused_bits == 0`, non-empty; v1.21).
+///
+/// Parse validates only the outer `BIT STRING` framing — these bytes are
+/// **not** decoded as `SEQUENCE { r, s }` or cryptographically verified until
+/// [`gmcrypto_x509_csr_verify_signature`] or
+/// [`gmcrypto_x509_csr_verify_signature_with_id`] succeeds. Copy-out
+/// convention as [`gmcrypto_x509_csr_to_der`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_x509_csr_signature_raw(
     csr: *const gmcrypto_x509_csr_t,
@@ -6385,7 +6517,9 @@ pub unsafe extern "C" fn gmcrypto_x509_csr_builder_sign_with_id(
 ///
 /// Returns `NULL` if `builder`, `key`, or `rng_callback` is `NULL`, if
 /// `rng_callback` returns non-zero, or if signing fails. Borrows `builder` and
-/// `key` without consuming either.
+/// `key` without consuming either; both MUST remain valid and unmodified while
+/// `rng_callback` runs (see [`gmcrypto_rng_callback`] for the full CSPRNG,
+/// non-reentrancy, and borrow-stability contract).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_x509_csr_builder_sign_with_rng(
     builder: *const gmcrypto_x509_csr_builder_t,
@@ -6419,7 +6553,10 @@ pub unsafe extern "C" fn gmcrypto_x509_csr_builder_sign_with_rng(
 /// verbatim; both `(NULL, 0)` and `(non-null, 0)` sign with the literal empty
 /// signer ID `""`. Returns `NULL` if `builder`, `key`, or `rng_callback` is
 /// `NULL`, if `(NULL, nonzero)` is passed for `id`, if `rng_callback` fails,
-/// or if signing fails. Borrows `builder` and `key` without consuming either.
+/// or if signing fails. Borrows `builder`, `key`, and `id[..id_len]` without
+/// consuming them; all three MUST remain valid and unmodified while
+/// `rng_callback` runs (see [`gmcrypto_rng_callback`] for the full CSPRNG,
+/// non-reentrancy, and borrow-stability contract).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_x509_csr_builder_sign_with_id_and_rng(
     builder: *const gmcrypto_x509_csr_builder_t,

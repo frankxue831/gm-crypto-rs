@@ -310,17 +310,22 @@ impl KeyUsage {
     }
 
     /// Parse the DER `BIT STRING` (the `extnValue` content of a `keyUsage`
-    /// extension). `None` on malformed input.
+    /// extension). `None` on malformed input (including illegal non-zero
+    /// unused padding bits per ITU-T X.690 §11.2.1).
     fn parse(bit_string_tlv: &[u8]) -> Option<Self> {
         let (unused, value, rest) = reader::read_bit_string(bit_string_tlv)?;
-        if !rest.is_empty() || unused > 7 {
+        if !rest.is_empty() {
             return None;
         }
+        let bit_len = value.len().checked_mul(8)? - usize::from(unused);
         let mut bits = 0u16;
         for i in 0u16..9 {
-            let (byte, off) = ((i / 8) as usize, 7 - (i % 8));
-            if byte < value.len() && (value[byte] >> off) & 1 == 1 {
-                bits |= 1 << i;
+            let idx = usize::from(i);
+            if idx < bit_len {
+                let (byte, off) = (idx / 8, 7 - (idx % 8));
+                if (value[byte] >> off) & 1 == 1 {
+                    bits |= 1 << i;
+                }
             }
         }
         Some(Self { bits })
@@ -1010,9 +1015,33 @@ mod v1_8_tests {
         // 03 03 07 80 80 : bit 0 + bit 8 (decipherOnly).
         let k2 = KeyUsage::parse(&[0x03, 0x03, 0x07, 0x80, 0x80]).unwrap();
         assert!(k2.digital_signature() && k2.decipher_only());
-        // malformed: trailing garbage / unused>7.
+        // unused == 0 with explicit trailing zero bits (non-minimal legacy CA encoding) stays valid.
+        let k3 = KeyUsage::parse(&[0x03, 0x02, 0x00, 0x80]).unwrap();
+        assert_eq!(k3, KeyUsage::DIGITAL_SIGNATURE);
+        // malformed: trailing garbage / unused>7 / illegal non-zero padding bits.
         assert!(KeyUsage::parse(&[0x03, 0x02, 0x05, 0xA0, 0x00]).is_none());
         assert!(KeyUsage::parse(&[0x03, 0x02, 0x08, 0xA0]).is_none());
+        assert!(KeyUsage::parse(&[0x03, 0x02, 0x07, 0xFF]).is_none());
+        assert!(KeyUsage::parse(&[0x03, 0x02, 0x05, 0xA1]).is_none());
+        assert!(KeyUsage::parse(&[0x03, 0x03, 0x07, 0x80, 0x01]).is_none());
+        assert!(KeyUsage::parse(&[0x03, 0x01, 0x01]).is_none());
+    }
+
+    #[test]
+    fn certificate_keyusage_rejects_illegal_bit_string_padding() {
+        let (rk, ik, lk) = (key(11), key(12), key(13));
+        let (rn, in_, ln) = (name(b"root-ku"), name(b"int-ku"), name(b"leaf-ku"));
+        let ca_exts = [ku_ext(&[5], true), bc_ext(true, None, true)].concat();
+        let root = cert(&rk, &rn, &rn, &rk.public_key(), &ca_exts);
+        // Intermediate with illegal non-zero padding in keyUsage (03 02 07 FF):
+        // cert parses structurally, but key_usage() is None and verify_chain rejects it as a CA.
+        let bad_ku_ext = raw_ext(oid::KEY_USAGE, true, &[0x03, 0x02, 0x07, 0xFF]);
+        let bad_int_exts = [bad_ku_ext.clone(), bc_ext(true, None, true)].concat();
+        let bad_int = cert(&rk, &rn, &in_, &ik.public_key(), &bad_int_exts);
+        assert!(bad_int.key_usage().is_none());
+        let leaf = cert(&ik, &in_, &ln, &lk.public_key(), &bad_ku_ext);
+        assert!(leaf.key_usage().is_none());
+        assert!(!verify_chain(&[leaf, bad_int], &[root], None));
     }
 
     #[test]

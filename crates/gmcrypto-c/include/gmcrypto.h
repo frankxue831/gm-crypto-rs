@@ -398,18 +398,36 @@ typedef struct gmcrypto_x509_csr_builder_t gmcrypto_x509_csr_builder_t;
  Signing Request (RFC 2986 / GM/T 0015; v1.21).
 
  Construct via [`gmcrypto_x509_csr_from_der`] or
- [`gmcrypto_x509_csr_from_pem`] (which perform structural + SPKI validation
- only, without verifying the self-signature). Verify proof of possession
- with [`gmcrypto_x509_csr_verify_signature`] or
+ [`gmcrypto_x509_csr_from_pem`] (which validate outer DER framing and the
+ embedded SM2 SPKI only — they do not parse interior `subject` RDNs, decode
+ inner `SEQUENCE { r, s }` signature bytes, or verify the self-signature).
+ Verify signature encoding and proof of possession with
+ [`gmcrypto_x509_csr_verify_signature`] or
  [`gmcrypto_x509_csr_verify_signature_with_id`], and release via
  [`gmcrypto_x509_csr_free`].
  */
 typedef struct gmcrypto_x509_csr_t gmcrypto_x509_csr_t;
 
 /*
- C ABI function pointer for caller-supplied RNG. Returns `0` on
- success and non-zero on failure. See module-level docs for the
- full contract.
+ C ABI function pointer for caller-supplied RNG.
+
+ - **Return codes:** return `0` on success and any non-zero value on failure.
+   A non-zero return causes the enclosing `*_with_rng` / `*_with_id_and_rng`
+   call to fail with [`GMCRYPTO_ERR`] (or `NULL` for handle constructors),
+   indistinguishable from other failure modes.
+ - **Cryptographic randomness & full fill:** before returning `0`, the
+   callback MUST completely fill `buf[0..buf_len]` with `buf_len`
+   cryptographically secure random bytes (`buf_len == 0` requires no writes).
+   Partial fills or predictable/non-cryptographic bytes compromise SM2
+   key/nonce/IV security (nonce reuse or bias leaks the SM2 private key).
+ - **No re-entrancy:** the callback MUST NOT call any `gmcrypto_*` function
+   while executing.
+ - **Borrowed inputs remain live and immutable:** all handles (such as
+   `builder`, `key`, `public_key`, `responder`, `keys`) and input buffers
+   (such as `id`, `signer_id`, `msg`, `pt`, `r_a`, `version`, `plaintext`)
+   passed to the enclosing `*_with_rng` / `*_with_id_and_rng` call remain
+   borrowed across the callback and MUST remain valid, unchanged, and
+   disjoint from `buf` until the enclosing call returns.
  */
 typedef int (*gmcrypto_rng_callback)(void *context, uint8_t *buf, uintptr_t buf_len);
 
@@ -2448,12 +2466,23 @@ int gmcrypto_x509_certificate_basic_constraints(const gmcrypto_x509_certificate_
 /*
  Strict-DER parse of an RFC 2986 SM2 PKCS#10 CSR (v1.21).
 
- Validates ASN.1 framing and the embedded SM2 `SubjectPublicKeyInfo`
- (65-byte uncompressed on-curve point), but does **not** verify the
- self-signature; call [`gmcrypto_x509_csr_verify_signature`] or
+ **Validation boundary:** validates the outer `CertificationRequest`
+ `SEQUENCE` (no trailing bytes), `certificationRequestInfo` `SEQUENCE` (no
+ trailing fields), `version == 0` (`v1`), `subject` outer `SEQUENCE` TLV
+ framing (without parsing or validating interior RDNs/AVAs), SM2
+ `SubjectPublicKeyInfo` (`id-ecPublicKey` + `sm2p256v1` + 65-byte
+ uncompressed on-curve non-identity point), `[0] IMPLICIT Attributes` TLV
+ framing (plus single-`extensionRequest` `Extensions` framing, keeping
+ attribute values and `extnValue` payloads uninterpreted),
+ `signatureAlgorithm` (`sm2-sign-with-sm3`, parameters absent or `NULL`),
+ and outer `signature` `BIT STRING` framing (`unused_bits == 0`, non-empty
+ payload, no trailing bytes).
+
+ Does **not** decode the inner `SEQUENCE { r, s }` signature DER or verify
+ the self-signature; call [`gmcrypto_x509_csr_verify_signature`] or
  [`gmcrypto_x509_csr_verify_signature_with_id`] afterwards. Returns `NULL`
- on any malformed or out-of-profile input. Caller MUST free via
- [`gmcrypto_x509_csr_free`].
+ on NULL/invalid arguments or inputs failing the structural/SPKI checks
+ above. Caller MUST free via [`gmcrypto_x509_csr_free`].
  */
  gmcrypto_x509_csr_t *gmcrypto_x509_csr_from_der(const uint8_t *der, uintptr_t der_len) ;
 
@@ -2463,8 +2492,13 @@ int gmcrypto_x509_certificate_basic_constraints(const gmcrypto_x509_certificate_
 
  `pem` is a UTF-8 byte slice of length `pem_len` (need not be
  NUL-terminated). Rejects invalid UTF-8, wrong PEM labels (including legacy
- `"NEW CERTIFICATE REQUEST"`), and malformed DER with `NULL`. Does **not**
- verify the self-signature. Caller MUST free via [`gmcrypto_x509_csr_free`].
+ `"NEW CERTIFICATE REQUEST"`), and DER failing
+ [`gmcrypto_x509_csr_from_der`]'s structural/SPKI validation boundary with
+ `NULL`. Does **not** parse interior `subject` RDNs, decode inner
+ `SEQUENCE { r, s }` signature bytes, or verify the self-signature; call
+ [`gmcrypto_x509_csr_verify_signature`] or
+ [`gmcrypto_x509_csr_verify_signature_with_id`] afterwards. Caller MUST free
+ via [`gmcrypto_x509_csr_free`].
  */
  gmcrypto_x509_csr_t *gmcrypto_x509_csr_from_pem(const uint8_t *pem, uintptr_t pem_len) ;
 
@@ -2550,7 +2584,10 @@ int gmcrypto_x509_csr_cri_raw(const gmcrypto_x509_csr_t *csr,
 
 /*
  Copy out the subject `Name` as its full raw DER SEQUENCE TLV (matching
- [`gmcrypto_x509_certificate_subject_raw`]; v1.21). Copy-out convention as
+ [`gmcrypto_x509_certificate_subject_raw`]; v1.21).
+
+ Parse validates only the outer `SEQUENCE` TLV framing; interior RDNs/AVAs
+ are uninterpreted and returned verbatim. Copy-out convention as
  [`gmcrypto_x509_csr_to_der`].
  */
 
@@ -2563,6 +2600,9 @@ int gmcrypto_x509_csr_subject_raw(const gmcrypto_x509_csr_t *csr,
 /*
  Copy out the raw content bytes inside `[0] IMPLICIT Attributes` (v1.21).
 
+ Parse validates `Attribute` (`OID` + `SET` of TLVs) framing and rejects
+ duplicate `extensionRequest` attributes, while individual attribute values
+ (other than `extensionRequest` outer/element framing) remain uninterpreted.
  When the CSR has empty attributes (`A0 00`), writes `0` to `*out_actual_len`
  and returns [`GMCRYPTO_OK`]. Copy-out convention otherwise as
  [`gmcrypto_x509_csr_to_der`].
@@ -2578,6 +2618,9 @@ int gmcrypto_x509_csr_attributes_raw(const gmcrypto_x509_csr_t *csr,
  Copy out the requested X.509 `Extensions` SEQUENCE TLV extracted from an
  RFC 2985 `extensionRequest` attribute (`1.2.840.113549.1.9.14`; v1.21).
 
+ Parse validates `Extension` (`OID` + optional `BOOLEAN` + `OCTET STRING`)
+ framing one level deep; individual `extnValue` payloads are kept raw
+ (`keyUsage` is parsed on demand by [`gmcrypto_x509_csr_key_usage`]).
  **`*out_actual_len == 0` with [`GMCRYPTO_OK`] means `extensionRequest` is
  absent** (matching [`gmcrypto_x509_certificate_extensions_raw`]). Copy-out
  convention otherwise as [`gmcrypto_x509_csr_to_der`].
@@ -2590,9 +2633,14 @@ int gmcrypto_x509_csr_extension_request_raw(const gmcrypto_x509_csr_t *csr,
 ;
 
 /*
- Copy out the raw DER SM2 signature (`SEQUENCE { r, s }`) carried inside the
- outer `signature` `BIT STRING` (v1.21). Copy-out convention as
- [`gmcrypto_x509_csr_to_der`].
+ Copy out the raw payload bytes carried inside the outer `signature`
+ `BIT STRING` (`unused_bits == 0`, non-empty; v1.21).
+
+ Parse validates only the outer `BIT STRING` framing — these bytes are
+ **not** decoded as `SEQUENCE { r, s }` or cryptographically verified until
+ [`gmcrypto_x509_csr_verify_signature`] or
+ [`gmcrypto_x509_csr_verify_signature_with_id`] succeeds. Copy-out
+ convention as [`gmcrypto_x509_csr_to_der`].
  */
 
 int gmcrypto_x509_csr_signature_raw(const gmcrypto_x509_csr_t *csr,
@@ -2749,7 +2797,9 @@ gmcrypto_x509_csr_t *gmcrypto_x509_csr_builder_sign_with_id(const gmcrypto_x509_
 
  Returns `NULL` if `builder`, `key`, or `rng_callback` is `NULL`, if
  `rng_callback` returns non-zero, or if signing fails. Borrows `builder` and
- `key` without consuming either.
+ `key` without consuming either; both MUST remain valid and unmodified while
+ `rng_callback` runs (see [`gmcrypto_rng_callback`] for the full CSPRNG,
+ non-reentrancy, and borrow-stability contract).
  */
 
 gmcrypto_x509_csr_t *gmcrypto_x509_csr_builder_sign_with_rng(const gmcrypto_x509_csr_builder_t *builder,
@@ -2766,7 +2816,10 @@ gmcrypto_x509_csr_t *gmcrypto_x509_csr_builder_sign_with_rng(const gmcrypto_x509
  verbatim; both `(NULL, 0)` and `(non-null, 0)` sign with the literal empty
  signer ID `""`. Returns `NULL` if `builder`, `key`, or `rng_callback` is
  `NULL`, if `(NULL, nonzero)` is passed for `id`, if `rng_callback` fails,
- or if signing fails. Borrows `builder` and `key` without consuming either.
+ or if signing fails. Borrows `builder`, `key`, and `id[..id_len]` without
+ consuming them; all three MUST remain valid and unmodified while
+ `rng_callback` runs (see [`gmcrypto_rng_callback`] for the full CSPRNG,
+ non-reentrancy, and borrow-stability contract).
  */
 
 gmcrypto_x509_csr_t *gmcrypto_x509_csr_builder_sign_with_id_and_rng(const gmcrypto_x509_csr_builder_t *builder,
