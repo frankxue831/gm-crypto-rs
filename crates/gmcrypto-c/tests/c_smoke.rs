@@ -7797,9 +7797,13 @@ mod v1_21_hardening_c_abi {
         let bare_csr = unsafe { gmcrypto_x509_csr_builder_sign(builder, sk) };
         assert!(!bare_csr.is_null());
         // Empty attributes and absent extensionRequest succeed with (NULL, 0).
-        assert!(probe_and_copy_uninit(gmcrypto_x509_csr_attributes_raw, bare_csr).is_empty());
-        assert!(
-            probe_and_copy_uninit(gmcrypto_x509_csr_extension_request_raw, bare_csr).is_empty()
+        assert_eq!(
+            probe_and_copy_uninit(gmcrypto_x509_csr_attributes_raw, bare_csr),
+            [] as [u8; 0]
+        );
+        assert_eq!(
+            probe_and_copy_uninit(gmcrypto_x509_csr_extension_request_raw, bare_csr),
+            [] as [u8; 0]
         );
 
         let cn = b"uninit.example.com";
