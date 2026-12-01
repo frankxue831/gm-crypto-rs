@@ -19,8 +19,24 @@ only a condensed current-release block — see its `Don't` section.
 
 ## Cycles
 
-**v1.21 — C ABI parity for PKCS#10 CSRs and compressed SEC1 public keys (1.21.0
-release candidate).** `gmcrypto-c` brings the C ABI to full feature parity with
+**v1.21 — C ABI parity for PKCS#10 CSRs and compressed SEC1 public keys;
+PUBLISHED 2026-11-30 as 1.21.0.** All three crates shipped from
+[`83e56dde7557448857acab312b93f223f7cf48cf`](https://github.com/frankxue831/gm-crypto-rs/commit/83e56dde7557448857acab312b93f223f7cf48cf).
+The SSH-signed [`v1.21.0` tag](https://github.com/frankxue831/gm-crypto-rs/tree/v1.21.0)
+points to that commit and verified with ED25519. Each published archive matched
+its crates.io checksum and recorded the same commit in `.cargo_vcs_info.json`.
+The registry records publication in simd → core → c order (UTC):
+
+| Crate | Published 2026-11-30 (UTC) |
+|---|---|
+| [`gmcrypto-simd` 1.21.0](https://crates.io/crates/gmcrypto-simd/1.21.0) | 15:46:37 |
+| [`gmcrypto-core` 1.21.0](https://crates.io/crates/gmcrypto-core/1.21.0) | 15:47:32 |
+| [`gmcrypto-c` 1.21.0](https://crates.io/crates/gmcrypto-c/1.21.0) | 15:48:46 |
+
+The release commit matches gated candidate `6722936` across `crates/` and
+`Cargo.toml`; see the [Gate #1 evidence](v1.21.0-gate1-evidence.md).
+
+`gmcrypto-c` brings the C ABI to full feature parity with
 `gmcrypto-core` 1.20.0 (`131 → 158` exported functions, `+16` constants, `+2`
 opaque handles; `c_smoke` `130 → 147` tests): compressed SEC1 public key
 import/export (`GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE`,
@@ -37,8 +53,7 @@ hardening (#305: raw-pointer write-only C outputs avoiding
 `BIT STRING` padding rejection in `KeyUsage`, and CSR parse-boundary +
 `gmcrypto_rng_callback` header/rustdoc contracts). `gmcrypto-core`
 and `gmcrypto-simd` public APIs, runtime dependencies, `unsafe_code = "forbid"` in
-`gmcrypto-core`, and MSRV 1.87 stay unchanged. Gate #1 passed at `6722936`
-against downstream `4299f98` ([evidence](v1.21.0-gate1-evidence.md)). See
+`gmcrypto-core`, and MSRV 1.87 stay unchanged. See
 [the v1.21 scope](v1.21-scope.md).
 
 **v1.20 — PKCS#10 SM2 CSR and security/FFI hardening; PUBLISHED 2026-11-29 as

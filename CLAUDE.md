@@ -30,19 +30,19 @@ Release state table below and in `docs/`.
 
 | | |
 |---|---|
-| Live on crates.io | **`1.20.0`** — all three crates, published 2026-11-29 from `c5c5655d4b24d4e54abe32d2a991094d4fa9c783`. Tag [`v1.20.0`](https://github.com/frankxue831/gm-crypto-rs/tree/v1.20.0) on `origin` has a verified ED25519 signature. Registry links and publication times: [version history](docs/version-history.md#cycles). The previous release was `1.19.0` on 2026-11-24 from `44b46f7`. |
-| Workspace version | `1.21.0` release candidate. Bump all three crates and their exact sibling pins together for a publishing cycle. Assurance-only cycles keep the workspace version. |
+| Live on crates.io | **`1.21.0`** — all three crates, published 2026-11-30 from `83e56dde7557448857acab312b93f223f7cf48cf`. Tag [`v1.21.0`](https://github.com/frankxue831/gm-crypto-rs/tree/v1.21.0) on `origin` has a verified ED25519 signature. Registry links and publication times: [version history](docs/version-history.md#cycles). The previous release was `1.20.0` on 2026-11-29 from `c5c5655d`. |
+| Workspace version | `1.21.0` (published). Bump all three crates and their exact sibling pins together for a publishing cycle. Assurance-only cycles keep the workspace version. |
 | Gate #1 | 1.21.0 passed on 2026-11-30 at `6722936` against downstream `4299f98`. See [the gate evidence](docs/v1.21.0-gate1-evidence.md). `docs/ECOSYSTEM.md` §8 requires a PASS before each publish. The evidence attaches to any tip where `git diff <gated-sha> <tip> --stat -- crates/ Cargo.toml` is empty. Rerun the gate if that diff shows changes. Running the gate script is ordinary agent work. |
 
 The maintainer controls `cargo publish` and SSH tag signing. Agents need
 **explicit delegation for each release and action**. The usual agent path
 is branch + PR. The maintainer
 delegated publication for 1.11.0, 1.12.0 and 1.13.0, and both publication
-and tag signing for 1.18.0 and 1.20.0.
+and tag signing for 1.18.0, 1.20.0 and 1.21.0.
 
 ### v1.21 — C ABI parity for PKCS#10 CSRs and compressed SEC1 public keys
 
-The 1.21.0 release candidate expands `gmcrypto-c` from `131` to `158` exported
+The 1.21.0 release expands `gmcrypto-c` from `131` to `158` exported
 C ABI functions (`+16` constants, `+2` opaque handles; `c_smoke` `130 → 147`
 tests): compressed SEC1 public keys (`GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE`,
 `gmcrypto_sm2_pubkey_{from,to}_sec1_compressed`), `gmcrypto_x509_csr_t` (14
