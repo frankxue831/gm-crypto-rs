@@ -756,7 +756,9 @@ round-trip + fixed-`k` smoke test remains.
   handshake state machine, no record framing, no connection or session
   orchestration, and no transport I/O**. Driving those building blocks into
   a working protocol is the caller's job.
-- **CRL, OCSP, CSR, CMS.** Out of scope.
+- **CRL, OCSP, CMS.** Out of scope. The `x509` feature supports PKCS#10
+  CSR creation, parsing and signature verification. Issuance policy belongs
+  to the certificate authority.
 - **Endpoint authentication.** Out of scope, permanently. `x509::verify_chain`
   and `tlcp::chain::verify_pair` (v1.8) do ship, but they establish
   **structural trust only** — that a chain links to a trusted anchor and that

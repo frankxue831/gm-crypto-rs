@@ -91,11 +91,12 @@ parameter, because that length is secret; the CBC path's inner HMAC is
 length-independent by construction (`ct_tlcp_cbc_deprotect` gates it). Record
 key handles are per-direction and freed by the caller.
 
-**Chain and pair verification** are **structural** trust only. A `1` from
-`gmcrypto_x509_verify_chain` or `gmcrypto_tlcp_verify_pair` means the chain
-links to an anchor you supplied — it does **not** mean the certificate belongs
-to the endpoint you dialed. Binding an identity to a peer is the caller's
-decision, permanently.
+For **chain and pair verification**, check both results. A return value
+of `GMCRYPTO_OK` from `gmcrypto_x509_verify_chain` or
+`gmcrypto_tlcp_verify_pair` means evaluation completed. Only accept a
+structural match when the call also wrote `1` to `*out_verified`. A
+verdict of `0` means verification failed. The caller must separately
+check that the certificate belongs to the intended endpoint.
 
 ```bash
 cargo build -p gmcrypto-c --release   # the complete ABI — no feature flags
@@ -205,9 +206,16 @@ required length, `out_ptr` unmodified.
 
 ## Handle ownership
 
-Opaque handles (`gmcrypto_sm2_privkey_t*`, etc.) are heap-allocated
-via `Box::into_raw`. Pair every `_new` with exactly one `_free`.
-`_free(NULL)` is a no-op (mirrors C's `free()`).
+Release each live handle exactly once. Use the matching `_free` for a
+key, a cipher without a consuming operation, or an unfinished stream.
+`_free(NULL)` is a no-op.
+
+A consuming call releases its handle even if it returns `GMCRYPTO_ERR`.
+Clear your pointer after `_finalize*`, `gmcrypto_hmac_sm3_verify`,
+`_confirm`, `_finish`, `_derive_unconfirmed` or `_respond_unconfirmed`.
+Never pass that handle to `_free` again. For
+`gmcrypto_sm2_kx_responder_respond_unconfirmed_with_rng`, a null callback
+leaves the handle with the caller. With a callback, the call consumes it.
 
 Private-key handles inherit `ZeroizeOnDrop` from gmcrypto-core; the
 inner scalar / round keys are zeroized before the heap slot is

@@ -66,6 +66,11 @@ pub struct Sm2Ciphertext {
 }
 
 /// Encode an [`Sm2Ciphertext`] as a GM/T 0009 SEQUENCE.
+///
+/// # Panics
+///
+/// Panics if the encoded SEQUENCE body reaches 16 MiB. The high-level
+/// [`crate::sm2::encrypt()`] checks the size before encryption.
 #[must_use]
 pub fn encode(ct: &Sm2Ciphertext) -> Vec<u8> {
     let mut body = Vec::with_capacity(ct.ciphertext.len() + 80);
