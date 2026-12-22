@@ -590,12 +590,9 @@ jobs:
         run: cargo build -p gmcrypto-c --features regen-header
       - name: Verify committed header is up-to-date
         run: git diff --exit-code crates/gmcrypto-c/include/gmcrypto.h
-      # The c_smoke integration test exercises every FFI entry point
-      # via Rust's own extern "C" interop. This is the v0.4 W4
-      # cryptographic-correctness gate (Rust-equivalence on every
-      # entry point). As of v0.23 W3 (A-1) the AEAD (SM4-GCM/CCM) +
-      # SM4-XTS FFI is always compiled into the C ABI, so the default
-      # build runs all 147 c_smoke tests (no per-feature invocation).
+      # The 150 c_smoke tests call the FFI functions from Rust and
+      # exercise API parity, buffer handling and ownership. AEAD and
+      # XTS are always included in the default C build.
       - name: cargo test -p gmcrypto-c
         run: cargo test -p gmcrypto-c
       # Compile every shipped translation unit against the committed header.

@@ -482,8 +482,9 @@ typedef struct {
  int gmcrypto_sm3_hash(const uint8_t *msg, uintptr_t msg_len, uint8_t *out_digest) ;
 
 /*
- Construct a fresh streaming SM3 hasher. Returns an opaque handle;
- must be freed via [`gmcrypto_sm3_free`].
+ Construct a fresh streaming SM3 hasher. End its lifetime exactly once.
+ Call [`gmcrypto_sm3_finalize`] to produce the digest or [`gmcrypto_sm3_free`]
+ to abort. Finalization frees the handle even on error.
 
  Never returns NULL: construction is infallible apart from heap allocation,
  and allocation failure aborts the process via Rust's global allocator
