@@ -91,9 +91,8 @@ pub fn encode(label: &str, der: &[u8]) -> alloc::string::String {
 /// Decode a PEM block, returning the raw DER bytes. The block's label
 /// must equal `expected_label` exactly.
 ///
-/// Liberal on whitespace (RFC 7468 §3): tabs, spaces, CR, and LF are
-/// all stripped inside the body. The label must match exactly — case
-/// sensitive, no fuzzy-match.
+/// Strips spaces, horizontal and vertical tabs, form feeds, CR and LF
+/// inside the body (RFC 7468 §§2–3). Labels are case-sensitive.
 ///
 /// # Errors
 ///
@@ -113,7 +112,8 @@ pub fn decode(input: &str, expected_label: &str) -> Result<Vec<u8>, Error> {
     // rejects it.
     let mut stripped = alloc::string::String::with_capacity(body.len());
     for ch in body.chars() {
-        if !ch.is_ascii_whitespace() {
+        // RFC 7468 also counts vertical tab as whitespace.
+        if !ch.is_ascii_whitespace() && ch != '\x0b' {
             stripped.push(ch);
         }
     }
@@ -377,6 +377,14 @@ mod tests {
     fn pem_decode_rejects_missing_end() {
         let bad = "-----BEGIN PRIVATE KEY-----\nABCD\n";
         assert!(matches!(decode(bad, "PRIVATE KEY"), Err(Error::Failed)));
+    }
+
+    #[test]
+    fn codec_conformance_pem_body_whitespace() {
+        let input = "-----BEGIN PUBLIC KEY-----\nA \tQ\x0b\x0cI\r\nD\n-----END PUBLIC KEY-----\n";
+        assert_eq!(decode(input, "PUBLIC KEY").unwrap(), [1, 2, 3]);
+        let non_ascii = "-----BEGIN PUBLIC KEY-----\nAQ\u{a0}ID\n-----END PUBLIC KEY-----\n";
+        assert!(decode(non_ascii, "PUBLIC KEY").is_err());
     }
 
     #[test]
