@@ -1,14 +1,7 @@
-//! Rust-equivalence smoke test for every `gmcrypto-c` FFI entry
-//! point. Each test:
-//!
-//! 1. Calls the FFI fn via Rust's own `extern "C"` interop
-//!    (re-declaring the C signature locally).
-//! 2. Calls the equivalent `gmcrypto-core` API directly.
-//! 3. Asserts the bytes match.
-//!
-//! This is the v0.4 W4 cryptographic-correctness gate. If a C
-//! consumer would see different bytes than a Rust caller of
-//! `gmcrypto-core`, this test catches it.
+//! Exercise the exported functions through their Rust declarations.
+//! Compare results with core APIs and known answers, and test the C
+//! contracts for errors, output buffers and handle ownership.
+//! The C examples separately compile against the generated header.
 
 #![allow(unsafe_code)]
 #![allow(clippy::missing_safety_doc)]
@@ -99,6 +92,17 @@ fn sm3_free_null_is_noop() {
     unsafe { gmcrypto_sm3_free(ptr::null_mut()) };
 }
 
+#[test]
+fn sm3_abort_after_update() {
+    let h = gmcrypto_sm3_new();
+    assert!(!h.is_null());
+    // SAFETY: The input is live and we own h until the single abort.
+    unsafe {
+        assert_eq!(gmcrypto_sm3_update(h, b"abc".as_ptr(), 3), GMCRYPTO_OK);
+        gmcrypto_sm3_free(h);
+    }
+}
+
 // ============================================================
 // HMAC-SM3
 // ============================================================
@@ -138,6 +142,20 @@ fn hmac_sm3_streaming_matches_core() {
         assert_eq!(gmcrypto_hmac_sm3_finalize(h, tag.as_mut_ptr()), GMCRYPTO_OK);
     }
     assert_eq!(tag, gmcrypto_core::hmac::hmac_sm3(key, msg));
+}
+
+#[test]
+fn hmac_sm3_abort_after_update_and_free_null() {
+    let key = b"test key";
+    // SAFETY: Both slices live through their calls. The live handle
+    // is freed exactly once, and the API also accepts a null pointer.
+    unsafe {
+        let h = gmcrypto_hmac_sm3_new(key.as_ptr(), key.len());
+        assert!(!h.is_null());
+        assert_eq!(gmcrypto_hmac_sm3_update(h, b"abc".as_ptr(), 3), GMCRYPTO_OK);
+        gmcrypto_c::gmcrypto_hmac_sm3_free(h);
+        gmcrypto_c::gmcrypto_hmac_sm3_free(ptr::null_mut());
+    }
 }
 
 #[test]
@@ -1021,6 +1039,22 @@ fn sm4_cbc_streaming_decrypt_rejects_bad_padding() {
     ct[last] ^= 0x80;
     let res = ffi_stream_decrypt(&key, &iv, &ct, 16);
     assert!(res.is_none(), "bad padding must collapse to None");
+}
+
+#[test]
+fn sm4_cbc_streaming_abort_live_handles() {
+    let key = [0x11u8; 16];
+    let iv = [0x22u8; 16];
+    // SAFETY: The constructor inputs are 16 bytes each. Neither
+    // handle has been finalized, so the caller still owns both.
+    unsafe {
+        let enc = gmcrypto_sm4_cbc_encryptor_new(key.as_ptr(), iv.as_ptr());
+        assert!(!enc.is_null());
+        gmcrypto_sm4_cbc_encryptor_free(enc);
+        let dec = gmcrypto_sm4_cbc_decryptor_new(key.as_ptr(), iv.as_ptr());
+        assert!(!dec.is_null());
+        gmcrypto_sm4_cbc_decryptor_free(dec);
+    }
 }
 
 #[test]

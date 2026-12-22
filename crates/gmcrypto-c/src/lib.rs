@@ -514,8 +514,9 @@ pub unsafe extern "C" fn gmcrypto_sm3_hash(
     })
 }
 
-/// Construct a fresh streaming SM3 hasher. Returns an opaque handle;
-/// must be freed via [`gmcrypto_sm3_free`].
+/// Construct a fresh streaming SM3 hasher. End its lifetime exactly once.
+/// Call [`gmcrypto_sm3_finalize`] to produce the digest or [`gmcrypto_sm3_free`]
+/// to abort. Finalization frees the handle even on error.
 ///
 /// Never returns NULL: construction is infallible apart from heap allocation,
 /// and allocation failure aborts the process via Rust's global allocator
