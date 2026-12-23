@@ -10,16 +10,34 @@
 //! proc macros, no build script (matches the `sm4::cipher::CK`
 //! pattern). MSRV 1.87 + edition 2024 supports this.
 //!
-//! All seven OIDs cross-validated against the DER bytes published
+//! The original seven OIDs were cross-validated against the DER bytes published
 //! in their authoritative specs (RFC 5912 §6 for PKCS-related,
 //! RFC 5480 §2 for `id-ecPublicKey`, GM/T 0006-2012 §3 and
 //! GM/T 0010-2012 §6 — superseded by the 2023 editions — for the
 //! SM-flavored `1.2.156.10197.…` arcs).
 
+// Index 1 combines the first two arcs. For 2.u32::MAX the sum needs 33 bits.
+const fn subidentifier(arcs: &[u32], i: usize) -> u64 {
+    if i == 1 {
+        40 * arcs[0] as u64 + arcs[1] as u64
+    } else {
+        arcs[i] as u64
+    }
+}
+
+const fn base128_len(mut value: u64) -> usize {
+    let mut len = 1;
+    while value >= 0x80 {
+        value >>= 7;
+        len += 1;
+    }
+    len
+}
+
 /// Compute the encoded length of an OID's sub-identifier bytes.
 ///
 /// No outer `06 LEN` framing. The first two arcs combine into a
-/// single byte (`40·a + b`); each subsequent arc is encoded in
+/// single sub-identifier (`40·a + b`). All sub-identifiers use
 /// base-128 with the high bit of each non-final byte set.
 ///
 /// # Panics
@@ -34,16 +52,10 @@ pub const fn encoded_len(arcs: &[u32]) -> usize {
             "OID second arc must be < 40 when first arc < 2"
         );
     }
-    let mut len = 1; // first byte = 40*arcs[0] + arcs[1]
-    let mut i = 2;
+    let mut len = 0;
+    let mut i = 1;
     while i < arcs.len() {
-        let mut bytes = 1u32;
-        let mut x = arcs[i] >> 7;
-        while x > 0 {
-            bytes += 1;
-            x >>= 7;
-        }
-        len += bytes as usize;
+        len += base128_len(subidentifier(arcs, i));
         i += 1;
     }
     len
@@ -54,25 +66,18 @@ pub const fn encoded_len(arcs: &[u32]) -> usize {
 /// `LEN` via [`encoded_len`] and pass it as the const-generic
 /// argument.
 ///
-/// # Panics (at const-eval)
-/// Panics if `LEN != encoded_len(arcs)` (out-of-bounds writes).
+/// # Panics
+/// Panics for invalid arcs (see [`encoded_len`]) or if `LEN != encoded_len(arcs)`.
 #[allow(clippy::cast_possible_truncation)]
 pub const fn encode<const LEN: usize>(arcs: &[u32]) -> [u8; LEN] {
+    assert!(LEN == encoded_len(arcs), "incorrect OID output length");
     let mut out = [0u8; LEN];
-    out[0] = (40 * arcs[0] + arcs[1]) as u8;
-    let mut pos = 1usize;
-    let mut i = 2;
+    let mut pos = 0;
+    let mut i = 1;
     while i < arcs.len() {
-        let arc = arcs[i];
-        // Count bytes needed.
-        let mut bytes_needed = 1u32;
-        let mut tmp = arc >> 7;
-        while tmp > 0 {
-            bytes_needed += 1;
-            tmp >>= 7;
-        }
+        let arc = subidentifier(arcs, i);
         // Emit big-endian with continuation bits on all but the last byte.
-        let mut j = bytes_needed;
+        let mut j = base128_len(arc);
         while j > 0 {
             j -= 1;
             let shift = j * 7;
@@ -243,15 +248,31 @@ pub const ORGANIZATIONAL_UNIT_NAME: &[u8] = &ENCODED_ORGANIZATIONAL_UNIT_NAME;
 mod tests {
     use super::*;
 
+    #[test]
+    fn codec_conformance_first_subidentifier() {
+        // X.690 §8.19 uses 2.999.3 as its multi-octet example.
+        const ARCS: &[u32] = &[2, 999, 3];
+        const DER: [u8; encoded_len(ARCS)] = encode(ARCS);
+        assert_eq!(DER.as_slice(), &[0x88, 0x37, 0x03]);
+        assert_eq!(encode::<1>(&[2, 47]), [0x7F]);
+        assert_eq!(encode::<2>(&[2, 48]), [0x81, 0x00]);
+        assert_eq!(encode::<5>(&[2, u32::MAX]), [0x90, 0x80, 0x80, 0x80, 0x4F]);
+    }
+
+    #[test]
+    #[should_panic(expected = "incorrect OID output length")]
+    fn codec_conformance_no_trailing_arc_on_oversized_output() {
+        let _ = encode::<2>(&[1, 2]);
+    }
+
     /// Encode at runtime via a non-const reference implementation,
     /// then compare against the const-evaluated bytes. This protects
     /// us from a subtle const-fn bug going undetected if the const
     /// values themselves were ever wrong.
     fn runtime_encode(arcs: &[u32]) -> alloc::vec::Vec<u8> {
         let mut out = alloc::vec::Vec::new();
-        #[allow(clippy::cast_possible_truncation)]
-        out.push((40 * arcs[0] + arcs[1]) as u8);
-        for &arc in &arcs[2..] {
+        let first = 40 * u64::from(arcs[0]) + u64::from(arcs[1]);
+        for arc in core::iter::once(first).chain(arcs[2..].iter().copied().map(u64::from)) {
             let mut bytes_needed = 1u32;
             let mut tmp = arc >> 7;
             while tmp > 0 {
@@ -347,7 +368,7 @@ mod tests {
         assert_eq!(SM2P256V1, &[0x2A, 0x81, 0x1C, 0xCF, 0x55, 0x01, 0x82, 0x2D]);
     }
 
-    /// All seven OIDs round-trip through the writer + reader.
+    /// All built-in OIDs round-trip through the writer + reader.
     #[test]
     fn all_oids_round_trip_through_writer_reader() {
         use crate::asn1::{reader, writer};
@@ -359,6 +380,16 @@ mod tests {
             PBES2,
             ID_HMAC_WITH_SM3,
             SM4_CBC,
+            KEY_USAGE,
+            BASIC_CONSTRAINTS,
+            SUBJECT_ALT_NAME,
+            EXTENSION_REQUEST,
+            COMMON_NAME,
+            COUNTRY_NAME,
+            LOCALITY_NAME,
+            STATE_OR_PROVINCE_NAME,
+            ORGANIZATION_NAME,
+            ORGANIZATIONAL_UNIT_NAME,
         ];
         for oid in oids {
             let mut buf = alloc::vec::Vec::new();

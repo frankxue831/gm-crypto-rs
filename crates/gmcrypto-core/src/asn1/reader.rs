@@ -166,16 +166,22 @@ pub fn read_null(input: &[u8]) -> Option<&[u8]> {
 /// outer `06 LEN` framing) and the remainder. Callers compare to
 /// fixed encodings from [`super::oid`].
 ///
-/// Sanity checks: non-empty content; the final byte's high bit is
-/// clear (no continuation past the last sub-identifier).
+/// Requires non-empty content and minimally encoded, terminated
+/// base-128 sub-identifiers (X.690 §8.19.2).
 #[must_use]
 pub fn read_oid(input: &[u8]) -> Option<(&[u8], &[u8])> {
     let (value, rest) = read_tlv(input, TAG_OID)?;
     if value.is_empty() {
         return None;
     }
-    // The final sub-identifier byte must not have the continuation bit set.
-    if value[value.len() - 1] & 0x80 != 0 {
+    let mut at_start = true;
+    for &octet in value {
+        if at_start && octet == 0x80 {
+            return None;
+        }
+        at_start = octet & 0x80 == 0;
+    }
+    if !at_start {
         return None;
     }
     Some((value, rest))
@@ -466,6 +472,15 @@ mod tests {
         let (value, rest) = read_oid(&der).unwrap();
         assert_eq!(value, &der[2..]);
         assert_eq!(rest, []);
+    }
+
+    #[test]
+    fn codec_conformance_oid_subidentifier_boundaries() {
+        assert!(read_oid(&[0x06, 0x02, 0x80, 0x2A]).is_none());
+        assert!(read_oid(&[0x06, 0x03, 0x2A, 0x80, 0x03]).is_none());
+        // A zero continuation group inside a sub-identifier is valid.
+        let der = [0x06, 0x04, 0x2A, 0x81, 0x80, 0x00, 0x05, 0x00];
+        assert_eq!(read_oid(&der), Some((&der[2..6], &der[6..])));
     }
 
     #[test]
