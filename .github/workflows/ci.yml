@@ -241,10 +241,12 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: msrv-1.87
+      - name: Check minimum Rust version
+        run: rustc +1.87 --version | grep -E '^rustc 1\.87\.'
       - name: cargo build (all targets)
-        run: cargo build --workspace --all-targets
+        run: cargo +1.87 build --workspace --all-targets
       - name: cargo build with opt-in features
-        run: cargo build -p gmcrypto-core --features digest-traits,cipher-traits,sm4-bitsliced,sm4-bitsliced-simd,sm4-aead,sm4-xts,crypto-bigint-scalar,sm2-key-exchange,x509,tlcp,aead-traits --all-targets
+        run: cargo +1.87 build -p gmcrypto-core --features digest-traits,cipher-traits,sm4-bitsliced,sm4-bitsliced-simd,sm4-aead,sm4-xts,crypto-bigint-scalar,sm2-key-exchange,x509,tlcp,aead-traits --all-targets
 
   simd-x86:
     # F17 — the SIMD backend's x86_64 intrinsic paths (AVX2 S-box via
