@@ -91,7 +91,9 @@ instead. `gmcrypto-simd` is an internal backend — do not depend on it directly
 | SM4-XTS sector mode (confidentiality only) | GB/T 17964-2021 | `sm4-xts` |
 | SM2 key exchange with key confirmation | GB/T 32918.3-2016 | `sm2-key-exchange` |
 | X.509-with-SM2 leaf parse + verify, linear chain verify, PKCS#10 SM2 CSR | GM/T 0015-2012 (superseded by GM/T 0015-2023), RFC 2986 | `x509` |
-| TLCP key schedule, record protection, `[sign, enc]` pair verify | GB/T 38636-2020 | `tlcp` |
+| TLCP key schedule and CBC record protection | GB/T 38636-2020 | `tlcp` |
+| TLCP GCM record protection | GB/T 38636-2020 | `tlcp` + `sm4-aead` |
+| TLCP `[sign, enc]` certificate-pair verification | GB/T 38636-2020 | `tlcp` + `x509` |
 | RustCrypto `digest` / `cipher` / `aead` trait fits | — | `*-traits` |
 | Table-less bitsliced SM4 S-box; AVX2 / NEON packed batches; GFNI S-box on supported `x86_64` | — | `sm4-bitsliced[-simd]` |
 
@@ -179,10 +181,9 @@ are not part of the GmSSL interop suite.
 
 ## What this isn't
 
-- Not a TLS/TLCP protocol implementation. The `tlcp` feature ships the
-  cryptographic building blocks — key schedule, record protection,
-  certificate-pair verification — but no handshake state machine, record
-  framing, session orchestration or transport I/O.
+- The TLCP toolkit provides a key schedule and CBC records with `tlcp`.
+  Add `sm4-aead` for GCM records and `x509` for certificate-pair verification.
+  The caller handles the handshake, record framing, sessions and transport I/O.
 - Not SM9, ZUC, or post-quantum.
 - Not an HSM / SDF / SKF integration, and not a certified cryptographic module.
 - Not constant-time on CPUs with data-dependent multiply latencies (some older
@@ -372,12 +373,13 @@ cargo build -p gmcrypto-core --target wasm32-unknown-unknown --no-default-featur
 ```
 
 The crate does not pull `getrandom`'s `wasm_js` backend or `wasm-bindgen` into
-its default graph. Wasm callers enable it in *their* `Cargo.toml`:
+its default graph. To use `getrandom::SysRng` in a JavaScript host, enable
+`sys_rng` for the RNG type and `wasm_js` for the backend in your application.
 
 ```toml
 [dependencies]
 gmcrypto-core = "1.21"
-getrandom = { version = "0.4", default-features = false, features = ["wasm_js"] }
+getrandom = { version = "0.4", default-features = false, features = ["sys_rng", "wasm_js"] }
 ```
 
 There is no `wasm-bindgen-test` runner executing KAT vectors under Node or a

@@ -23,8 +23,8 @@
 //! XTS provides **confidentiality only**. [`decrypt`] returning `Some` does
 //! **not** mean the ciphertext is authentic — an attacker can flip ciphertext
 //! and the plaintext changes unpredictably but undetectably. Callers needing
-//! integrity must use an AEAD mode ([`super::mode_gcm`] / [`super::mode_ccm`]),
-//! not XTS.
+//! integrity must use an AEAD mode. The `sm4-aead` feature provides
+//! `sm4::mode_gcm` and `sm4::mode_ccm`.
 //!
 //! # Tweak-uniqueness contract (caller-owned)
 //!

@@ -114,6 +114,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: api-stability-docs
+      # Check links to optional modules while their companion features are off.
+      - name: doc gmcrypto-core (standalone TLCP and XTS)
+        run: |
+          cargo doc --no-deps -p gmcrypto-core --no-default-features --features tlcp
+          cargo doc --no-deps -p gmcrypto-core --no-default-features --features sm4-xts
       - name: doc gmcrypto-core (all opt-in features)
         run: cargo doc --no-deps -p gmcrypto-core --features digest-traits,cipher-traits,sm4-bitsliced,sm4-bitsliced-simd,sm4-aead,sm4-xts,crypto-bigint-scalar,sm2-key-exchange,x509,tlcp,aead-traits
       - name: doc gmcrypto-simd
