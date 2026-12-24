@@ -108,7 +108,7 @@ use crate::asn1::oid::{ID_EC_PUBLIC_KEY, ID_HMAC_WITH_SM3, ID_PBKDF2, PBES2, SM2
 use crate::asn1::{reader, writer};
 use crate::kdf::pbkdf2_hmac_sm3;
 use crate::sec1;
-use crate::sm2::Sm2PrivateKey;
+use crate::sm2::{Sm2PrivateKey, Sm2PublicKey};
 use crate::sm4::mode_cbc;
 use alloc::vec::Vec;
 use crypto_bigint::U256;
@@ -139,7 +139,7 @@ const SM4_KEY_LEN: usize = 16;
 /// SM4 block size = CBC IV size.
 const SM4_IV_LEN: usize = 16;
 
-/// PBKDF2 iteration count upper bound for [`decrypt`].
+/// PBKDF2 iteration count upper bound for [`encrypt`] and [`decrypt`].
 ///
 /// Rejects adversarial blobs that would burn unbounded CPU. v0.3
 /// picks `10_000_000` as the denial-of-service ceiling — well
@@ -192,7 +192,8 @@ pub fn encode(key: &Sm2PrivateKey) -> Vec<u8> {
 /// Decode an unencrypted PKCS#8 `OneAsymmetricKey` blob into an
 /// [`Sm2PrivateKey`].
 ///
-/// Validates the version (0 or 1), the privateKeyAlgorithm
+/// Validates the version (0 without an outer public key, 1 with one),
+/// the privateKeyAlgorithm
 /// (id-ecPublicKey + sm2p256v1), the inner `ECPrivateKey` scalar
 /// (`d ∈ [1, n-2]`), and any optional public key (must match
 /// `d·G`).
@@ -228,32 +229,22 @@ pub fn decode(input: &[u8]) -> Result<Sm2PrivateKey, Error> {
     let (inner_bytes, body) = reader::read_octet_string(body).ok_or(Error::Failed)?;
     let mut inner = sec1::decode(inner_bytes).ok_or(Error::Failed)?;
 
-    // Trailing PKCS#8 v2 attributes/publicKey are tolerated but not
-    // required; we reject any unrecognized tag to stay strict.
-    // (gmssl 3.1.1 emits PKCS#8 v1 by default, which has no trailing
-    // fields.)
-    if !body.is_empty() {
-        // PKCS#8 v2 may carry [0] Attributes and [1] BIT STRING
-        // publicKey. Skip them tolerantly: we don't need either,
-        // since the inner ECPrivateKey already carries the public
-        // point and the scalar is authoritative.
-        let mut tail = body;
-        while !tail.is_empty() {
-            // Try [0] attributes EXPLICIT.
-            if let Some((_, after)) = reader::read_context_tagged_explicit(tail, 0) {
-                tail = after;
-                continue;
-            }
-            // Try [1] publicKey EXPLICIT BIT STRING.
-            if let Some((_, after)) = reader::read_context_tagged_explicit(tail, 1) {
-                tail = after;
-                continue;
-            }
-            // Unknown tag — fold into Failed.
-            inner.scalar_be.zeroize();
+    // RFC 5958 Appendix A uses IMPLICIT TAGS. Attributes are constructed
+    // [0] and precede the optional primitive [1] BIT STRING. The inner
+    // SEC1 key uses a different, explicit encoding for its own public key.
+    let tail = reader::read_context_tagged_explicit(body, 0).map_or(body, |(_, rest)| rest);
+    let outer_public = if version == [PKCS8_V2] {
+        let (bits, rest) = reader::read_context_tagged_implicit(tail, 1).ok_or(Error::Failed)?;
+        let point = bits.strip_prefix(&[0]).ok_or(Error::Failed)?;
+        if !rest.is_empty() {
             return Err(Error::Failed);
         }
-    }
+        Some(Sm2PublicKey::from_sec1_bytes(point).ok_or(Error::Failed)?)
+    } else if tail.is_empty() {
+        None
+    } else {
+        return Err(Error::Failed);
+    };
 
     let d = U256::from_be_slice(&inner.scalar_be);
     inner.scalar_be.zeroize();
@@ -261,12 +252,14 @@ pub fn decode(input: &[u8]) -> Result<Sm2PrivateKey, Error> {
     let key: Option<Sm2PrivateKey> = key.into();
     let key = key.ok_or(Error::Failed)?;
 
-    // If the inner ECPrivateKey carried a publicKey, cross-check it
-    // matches d·G — defends against stripped-public-key + stripped-
-    // scalar swaps that escape unencrypted PKCS#8 detection.
-    if let Some(stored_pub) = inner.public {
+    // Check every supplied point against the same derived public key.
+    if inner.public.is_some() || outer_public.is_some() {
         let derived = key.public_key();
-        if !bool::from(stored_pub.ct_eq(&derived)) {
+        let mut matches = subtle::Choice::from(1);
+        for stored in [inner.public, outer_public].into_iter().flatten() {
+            matches &= stored.ct_eq(&derived);
+        }
+        if !bool::from(matches) {
             return Err(Error::Failed);
         }
     }
@@ -291,8 +284,9 @@ pub fn decode(input: &[u8]) -> Result<Sm2PrivateKey, Error> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::Failed`] only if `iterations == 0` (RFC 8018
-/// `c ≥ 1`).
+/// Returns [`Error::Failed`] unless `iterations` is in
+/// `1..=PBKDF2_MAX_ITERATIONS` and the salt fits the DER size budget
+/// (at most 16 MiB minus 512 bytes).
 pub fn encrypt(
     key: &Sm2PrivateKey,
     password: &[u8],
@@ -300,7 +294,10 @@ pub fn encrypt(
     iterations: u32,
     iv: &[u8; SM4_IV_LEN],
 ) -> Result<Vec<u8>, Error> {
-    if iterations == 0 {
+    // Reserve 512 bytes for the fixed-size encrypted SM2 key (at most
+    // 160 bytes), IV, algorithm identifiers and nested DER headers.
+    if !(1..=PBKDF2_MAX_ITERATIONS).contains(&iterations) || salt.len() > reader::MAX_DER_LEN - 512
+    {
         return Err(Error::Failed);
     }
 
@@ -562,6 +559,48 @@ mod tests {
         let recovered = decode(&der).expect("decode");
         // Same scalar → same public key.
         assert!(bool::from(recovered.public_key().ct_eq(&key.public_key())));
+    }
+
+    #[test]
+    fn v2_outer_public_key_round_trip() {
+        let key = sample_key();
+        let v1 = encode(&key);
+        let (seq, _) = reader::read_sequence(&v1).unwrap();
+        let (_, fields) = reader::read_integer(seq).unwrap();
+        let wrap = |version: u8, tail: &[u8]| {
+            let mut body = Vec::new();
+            writer::write_integer(&mut body, &[version]);
+            body.extend_from_slice(fields);
+            body.extend_from_slice(tail);
+            let mut der = Vec::new();
+            writer::write_sequence(&mut der, &body);
+            der
+        };
+        // RFC 5958 Appendix A. Encode [1] independently of the reader.
+        let mut public = alloc::vec![0x81, 66, 0];
+        public.extend_from_slice(&key.public_key().to_sec1_uncompressed());
+        let decoded = decode(&wrap(1, &public)).expect("v2 key");
+        assert!(bool::from(decoded.public_key().ct_eq(&key.public_key())));
+        let with_attrs = [&[0xA0, 0][..], &public].concat();
+        assert!(decode(&wrap(1, &with_attrs)).is_ok());
+        assert!(decode(&wrap(1, &[])).is_err());
+        assert!(decode(&wrap(0, &public)).is_err());
+        assert!(decode(&wrap(1, &public.repeat(2))).is_err());
+        public[2] = 1;
+        assert!(decode(&wrap(1, &public)).is_err());
+        public[2] = 0;
+        let other = Sm2PrivateKey::from_bytes_be(&[0x11; 32]).expect("test key");
+        public[3..].copy_from_slice(&other.public_key().to_sec1_uncompressed());
+        assert!(decode(&wrap(1, &public)).is_err());
+    }
+
+    #[test]
+    fn export_rejects_unreadable_parameters() {
+        let key = sample_key();
+        let n = PBKDF2_MAX_ITERATIONS + 1;
+        assert!(encrypt(&key, b"pw", &[0xAB; 16], n, &[0xCD; 16]).is_err());
+        let oversized = alloc::vec![0; reader::MAX_DER_LEN];
+        assert!(encrypt(&key, b"pw", &oversized, 1, &[0xCD; 16]).is_err());
     }
 
     /// Unencrypted decode rejects trailing junk.

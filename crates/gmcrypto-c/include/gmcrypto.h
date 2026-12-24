@@ -1100,7 +1100,9 @@ gmcrypto_sm4_gcm_encryptor_t *gmcrypto_sm4_gcm_encryptor_new(const uint8_t *key,
  (the chunk's ciphertext is lost — size the buffer correctly).
  Returns [`GMCRYPTO_ERR`] once the cumulative plaintext would exceed
  the GCM ceiling (`2^36 − 32` bytes); the encryptor is poisoned and
- all later calls also return [`GMCRYPTO_ERR`].
+ all later updates also return [`GMCRYPTO_ERR`]. Abort with
+ [`gmcrypto_sm4_gcm_encryptor_free`] on update failure. Finalizing
+ after a length error would produce a tag for only the accepted prefix.
  */
 
 int gmcrypto_sm4_gcm_encryptor_update(gmcrypto_sm4_gcm_encryptor_t *enc,
@@ -1434,6 +1436,7 @@ gmcrypto_sm2_privkey_t *gmcrypto_sm2_privkey_generate_with_rng(gmcrypto_rng_call
 /*
  Emit a password-encrypted PKCS#8 PEM blob containing the SM2
  private key. PBES2 / PBKDF2-HMAC-SM3 / SM4-CBC per RFC 8018.
+ `pbkdf2_iters` must be in `1..=10_000_000`, as required for import.
  */
 
 int gmcrypto_sm2_privkey_to_pkcs8(const gmcrypto_sm2_privkey_t *key,

@@ -41,8 +41,10 @@
 //! # Handle ownership
 //!
 //! Opaque handles are heap-allocated `Box<T>`s returned as
-//! `*mut T_t`. Callers MUST pair each `_new` with exactly one
-//! `_free` to avoid leaks. Double-free or use-after-free is
+//! `*mut T_t`. Release each live handle exactly once. A consuming call
+//! such as `_finalize*` or `gmcrypto_hmac_sm3_verify` frees the handle
+//! even on error. Only use `_free` while you still own the handle.
+//! See each function's ownership contract. Double-free or use-after-free is
 //! undefined behaviour (per `Box::from_raw`'s contract). Calling
 //! `_free(NULL)` is a no-op (mirrors C's `free()` semantics).
 //!
@@ -2180,7 +2182,9 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_new(
 /// (the chunk's ciphertext is lost — size the buffer correctly).
 /// Returns [`GMCRYPTO_ERR`] once the cumulative plaintext would exceed
 /// the GCM ceiling (`2^36 − 32` bytes); the encryptor is poisoned and
-/// all later calls also return [`GMCRYPTO_ERR`].
+/// all later updates also return [`GMCRYPTO_ERR`]. Abort with
+/// [`gmcrypto_sm4_gcm_encryptor_free`] on update failure. Finalizing
+/// after a length error would produce a tag for only the accepted prefix.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_update(
     enc: *mut gmcrypto_sm4_gcm_encryptor_t,
@@ -2928,6 +2932,7 @@ pub unsafe extern "C" fn gmcrypto_sm2_pubkey_free(key: *mut gmcrypto_sm2_pubkey_
 
 /// Emit a password-encrypted PKCS#8 PEM blob containing the SM2
 /// private key. PBES2 / PBKDF2-HMAC-SM3 / SM4-CBC per RFC 8018.
+/// `pbkdf2_iters` must be in `1..=10_000_000`, as required for import.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm2_privkey_to_pkcs8(
     key: *const gmcrypto_sm2_privkey_t,
