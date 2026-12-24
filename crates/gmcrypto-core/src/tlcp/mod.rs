@@ -1,25 +1,20 @@
 //! TLCP (GB/T 38636-2020) cryptographic toolkit.
 //!
-//! Building blocks for the Transport Layer Cryptography Protocol —
-//! NOT a protocol implementation: no handshake state machine, no
-//! record *framing* (no 5-byte header assembly), no I/O, no trust
-//! decisions. The decomposition of the protocol onto these pieces lives
-//! in `docs/tlcp-decomposition.md`.
+//! The caller handles the handshake state machine, record framing, I/O
+//! and endpoint identity checks. See `docs/tlcp-decomposition.md`.
 //!
-//! Shipped so far: [`key_schedule`] (GB/T 38636 §6.5), [`record`]
-//! (GB/T 38636 §6.3 record protection — the protect/deprotect
-//! primitives for the four SM2-family suites; v1.7), and (with the
-//! `x509` feature also on) [`chain`] (GB/T 38636 §4 certificate-pair
-//! verification; v1.8). The no-confirmation SM2 key exchange TLCP's
-//! ECDHE suites use is NOT here — it is standard SM2-KX generality and
-//! lives on `sm2::key_exchange` behind the separate `sm2-key-exchange`
-//! feature (a TLCP consumer enables both).
+//! The `tlcp` feature provides [`key_schedule`] (GB/T 38636 §6.5) and
+//! CBC protection in [`record`] (§6.3). Add `sm4-aead` for GCM records
+//! and `x509` for structural certificate-pair verification in `chain` (§4).
+//! ECDHE suites also use the no-confirmation exchange in `sm2::key_exchange`,
+//! which requires `sm2-key-exchange`.
 //!
 //! # Enabling
 //!
 //! ```toml
 //! [dependencies]
 //! gmcrypto-core = { version = "1.21", features = ["tlcp"] }
+//! getrandom = { version = "0.4", default-features = false, features = ["sys_rng"] }
 //! ```
 //!
 //! # Example

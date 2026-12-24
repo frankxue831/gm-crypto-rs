@@ -71,7 +71,7 @@
 //! | [`asn1`] | Strict-canonical DER for the two SM2 wire structures: RFC 3279 signatures, GM/T 0009-2012 ciphertexts (superseded by GM/T 0009-2023; cf. GB/T 35276-2017) |
 //! | [`pem`], [`spki`], [`sec1`], [`pkcs8`] | RFC 7468 PEM, RFC 5280 `SubjectPublicKeyInfo`, RFC 5915 `ECPrivateKey`, RFC 5958 `OneAsymmetricKey` with PBES2 encryption |
 //! | `x509` | With `x509`: X.509-with-SM2 leaf parse and signature verify, linear chain verify, and PKCS#10 SM2 CSR build/parse/verify (`x509::csr`, RFC 2986). **No trust decisions** beyond structure |
-//! | `tlcp` | With `tlcp`: TLCP (GB/T 38636-2020) key schedule, record protection, and — with `x509` — `[sign, enc]` pair verification. **Not a protocol implementation** |
+//! | `tlcp` | TLCP (GB/T 38636-2020) key schedule and CBC records. Add `sm4-aead` for GCM records and `x509` for `[sign, enc]` pair verification. |
 //!
 //! # Crate features
 //!
@@ -100,9 +100,9 @@
 //!   (`x509::csr`, RFC 2986). Certificate/CSR parsing and verification take
 //!   public inputs only; CSR signing delegates directly to `sm2::sign_with_id`.
 //!   Structural trust only — see the module docs.
-//! - `tlcp` — the TLCP (GB/T 38636-2020) crypto toolkit: `P_SM3` key
-//!   schedule, SM4-CBC and SM4-GCM record protection with a Lucky13-hardened
-//!   CBC deprotect, and with `x509` the `[sign, enc]` double-certificate pair
+//! - `tlcp` — the TLCP (GB/T 38636-2020) `P_SM3` key schedule and SM4-CBC
+//!   record protection with Lucky13-hardened CBC deprotection. Add `sm4-aead`
+//!   for SM4-GCM records and `x509` for the `[sign, enc]` certificate-pair
 //!   check. No handshake state machine, framing or I/O.
 //!
 //! **Implementation features** — byte-identical output, different code path:
@@ -141,9 +141,9 @@
 //!
 //! Builds on the target, gated in CI at stable and MSRV. The crate does not
 //! pull `getrandom`'s `wasm_js` backend or `wasm-bindgen` into its default
-//! graph; wasm callers enable `wasm_js` in their own `Cargo.toml` and pass
-//! `getrandom::SysRng` — or any other `rand_core::TryCryptoRng` — to the SM2
-//! operations that need randomness.
+//! graph. For `getrandom::SysRng` in a JavaScript host, enable both `sys_rng`
+//! and `wasm_js` on `getrandom` in the application's `Cargo.toml`. SM2 operations
+//! that need randomness accept any `rand_core::TryCryptoRng`.
 //!
 //! # Release notes
 //!

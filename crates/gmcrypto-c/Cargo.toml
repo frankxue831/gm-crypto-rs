@@ -48,9 +48,6 @@ zeroize.workspace = true
 
 [dev-dependencies]
 hex-literal.workspace = true
-# Needed only by the c_smoke integration test to construct a known
-# SM2 scalar before round-tripping it through the FFI.
-crypto-bigint.workspace = true
 
 [build-dependencies]
 # v0.4 W4 / Q4.12 — cbindgen is a build-time-only dep, gated on the
