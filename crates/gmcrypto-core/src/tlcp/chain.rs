@@ -18,10 +18,6 @@
 
 use crate::x509::{Certificate, KeyUsage, X509Time, verify_chain_refs};
 
-fn leaf_is_ca(c: &Certificate) -> bool {
-    c.basic_constraints().is_some_and(|bc| bc.is_ca)
-}
-
 /// Verify a TLCP server's [signature, encryption] certificate pair.
 ///
 /// `sign_chain` / `enc_chain` are each leaf-first in issuing order (the leaf
@@ -31,7 +27,8 @@ fn leaf_is_ca(c: &Certificate) -> bool {
 ///
 /// Returns `true` iff BOTH chains verify ([`crate::x509::verify_chain`]), the sign leaf
 /// asserts `digitalSignature`, the enc leaf asserts `keyEncipherment` or
-/// `keyAgreement`, neither leaf is a CA, and the two leaves share one
+/// `keyAgreement`, each leaf's `basicConstraints` is absent or decodes
+/// successfully with `cA = FALSE`, and the two leaves share one
 /// identity: a non-empty byte-equal `subject`, a byte-equal `issuer` Name,
 /// and — to pin the issuer *key*, not just its Name (W2 review S1) — the
 /// **same issuing chain** (equal length, byte-equal `tbs` from index 1 up).
@@ -77,8 +74,7 @@ pub fn verify_pair_refs(
     {
         return false;
     }
-    // Leaves must not be CAs.
-    if leaf_is_ca(s) || leaf_is_ca(e) {
+    if !s.basic_constraints_allow_leaf() || !e.basic_constraints_allow_leaf() {
         return false;
     }
     // Pair binding: non-empty + equal subject + equal issuer Name.
@@ -107,8 +103,9 @@ pub fn verify_pair_refs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::asn1::oid;
     use crate::sm2::Sm2PrivateKey;
-    use crate::x509::test_support::{bc_ext, cert, key, ku_ext, name};
+    use crate::x509::test_support::{bc_ext, cert, key, ku_ext, name, raw_ext};
     use alloc::vec::Vec;
 
     /// Shared CA scaffold: a root anchor + two intermediates minted
@@ -138,7 +135,7 @@ mod tests {
         }
     }
 
-    /// Mint a `server`-subject sign/enc pair varying only their keyUsage,
+    /// Mint a `server`-subject sign/enc pair varying only their extensions,
     /// then assert `verify_pair`'s verdict. Consumes the `Setup`.
     fn assert_pair(s: Setup, sign_exts: &[u8], enc_exts: &[u8], expect: bool) {
         let sign = cert(&s.ik, &s.cn, &s.sn, &key(3).public_key(), sign_exts);
@@ -177,6 +174,42 @@ mod tests {
         // sign leaf carries basicConstraints CA=TRUE.
         let sign_exts = [ku_ext(&[0], true), bc_ext(true, None, true)].concat();
         assert_pair(setup(), &sign_exts, &ku_ext(&[2], true), false);
+    }
+
+    #[test]
+    fn non_ca_basic_constraints_accepted_on_both_leaves() {
+        let sign = [ku_ext(&[0], true), bc_ext(false, None, true)].concat();
+        let enc = [ku_ext(&[2], true), bc_ext(false, None, false)].concat();
+        assert_pair(setup(), &sign, &enc, true);
+    }
+
+    #[test]
+    fn malformed_basic_constraints_rejected_on_sign_leaf() {
+        let bc = raw_ext(
+            oid::BASIC_CONSTRAINTS,
+            true,
+            &[0x30, 0x03, 0x01, 0x01, 0x01],
+        );
+        let sign = [ku_ext(&[0], true), bc].concat();
+        assert_pair(setup(), &sign, &ku_ext(&[2], true), false);
+    }
+
+    #[test]
+    fn malformed_basic_constraints_rejected_on_enc_leaf() {
+        let bc = raw_ext(
+            oid::BASIC_CONSTRAINTS,
+            false,
+            &[0x30, 0x03, 0x01, 0x01, 0xFE],
+        );
+        let enc = [ku_ext(&[2], true), bc].concat();
+        assert_pair(setup(), &ku_ext(&[0], true), &enc, false);
+    }
+
+    #[test]
+    fn empty_basic_constraints_value_is_not_an_absent_extension() {
+        let bc = raw_ext(oid::BASIC_CONSTRAINTS, false, &[]);
+        let sign = [ku_ext(&[0], true), bc].concat();
+        assert_pair(setup(), &sign, &ku_ext(&[2], true), false);
     }
 
     /// Build a pair with explicit per-leaf subjects (for the binding tests),

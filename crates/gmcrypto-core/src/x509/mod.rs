@@ -707,15 +707,29 @@ impl Certificate {
         KeyUsage::parse(find_extension(self.extensions.as_deref()?, oid::KEY_USAGE)?)
     }
 
+    // `from_der` validated the extension framing, so only an absent
+    // extension yields `None` here. The inner value is still unparsed.
+    fn basic_constraints_value(&self) -> Option<&[u8]> {
+        find_extension(self.extensions_raw()?, oid::BASIC_CONSTRAINTS)
+    }
+
     /// The parsed `basicConstraints` extension if present and well-formed,
-    /// else `None`. `path_len` is exposed but NOT enforced by
+    /// else `None` (absent or malformed). `path_len` is exposed but NOT enforced by
     /// [`verify_chain`] (scope D-4). NOT a trust decision.
     #[must_use]
     pub fn basic_constraints(&self) -> Option<BasicConstraints> {
-        BasicConstraints::parse(find_extension(
-            self.extensions.as_deref()?,
-            oid::BASIC_CONSTRAINTS,
-        )?)
+        BasicConstraints::parse(self.basic_constraints_value()?)
+    }
+
+    /// TLCP allows an absent extension, but a present value must decode as
+    /// a non-CA. Check presence before parsing because `basic_constraints()`
+    /// returns `None` in both the absent and malformed cases.
+    #[cfg(feature = "tlcp")]
+    pub(crate) fn basic_constraints_allow_leaf(&self) -> bool {
+        let Some(value) = self.basic_constraints_value() else {
+            return true;
+        };
+        BasicConstraints::parse(value).is_some_and(|bc| !bc.is_ca)
     }
 
     /// Whether the `subject` Name is empty (a `SEQUENCE` with no content).
@@ -1041,7 +1055,7 @@ mod v1_8_tests {
     #[test]
     fn der_profile_basic_constraints_ca() {
         // FALSE is the default and must be omitted. TRUE must be FF.
-        for byte in [0x00, 0x01, 0x7F] {
+        for byte in 0x00..=0xFE {
             assert!(BasicConstraints::parse(&[0x30, 0x03, 0x01, 0x01, byte]).is_none());
         }
     }
