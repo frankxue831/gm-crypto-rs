@@ -186,6 +186,16 @@ fn read_sm2_sig_algid(input: &[u8]) -> Option<(&[u8], &[u8])> {
     }
 }
 
+/// Read a `BOOLEAN DEFAULT FALSE`. DER omits FALSE and encodes TRUE
+/// with a single FF octet (X.690 §§11.1, 11.5).
+fn read_default_false(input: &[u8]) -> Option<(bool, &[u8])> {
+    if input.first() != Some(&TAG_BOOLEAN) {
+        return Some((false, input));
+    }
+    let (value, rest) = reader::read_tlv(input, TAG_BOOLEAN)?;
+    (value == [0xFF]).then_some((true, rest))
+}
+
 /// One parsed `Extension` plus the unconsumed `rest` of the
 /// SEQUENCE-OF-`Extension` body after it.
 struct ParsedExt<'a> {
@@ -197,22 +207,14 @@ struct ParsedExt<'a> {
 
 /// Parse ONE `Extension` from the front of a SEQUENCE-OF-`Extension` body.
 /// `None` on a malformed element. The framing — `SEQUENCE { extnID OID,
-/// [critical BOOLEAN (one content byte)], extnValue OCTET STRING }`, exactly
+/// critical BOOLEAN DEFAULT FALSE, extnValue OCTET STRING }`, exactly
 /// consumed — is the single source of truth shared by
 /// [`check_extensions_shape`], [`find_extension`], and
 /// [`has_unknown_critical`].
 fn next_extension(exts: &[u8]) -> Option<ParsedExt<'_>> {
     let (ext, rest) = reader::read_sequence(exts)?;
     let (oid, after_oid) = reader::read_oid(ext)?;
-    let (critical, after_bool) = match reader::read_tlv(after_oid, TAG_BOOLEAN) {
-        Some((b, rb)) => {
-            if b.len() != 1 {
-                return None;
-            }
-            (b[0] != 0, rb)
-        }
-        None => (false, after_oid),
-    };
+    let (critical, after_bool) = read_default_false(after_oid)?;
     let (value, after_value) = reader::read_octet_string(after_bool)?;
     if !after_value.is_empty() {
         return None;
@@ -412,15 +414,7 @@ impl BasicConstraints {
         if !rest.is_empty() {
             return None;
         }
-        let (is_ca, after) = match reader::read_tlv(content, TAG_BOOLEAN) {
-            Some((b, r)) => {
-                if b.len() != 1 {
-                    return None;
-                }
-                (b[0] != 0, r)
-            }
-            None => (false, content),
-        };
+        let (is_ca, after) = read_default_false(content)?;
         let path_len = if after.is_empty() {
             None
         } else {
@@ -713,15 +707,29 @@ impl Certificate {
         KeyUsage::parse(find_extension(self.extensions.as_deref()?, oid::KEY_USAGE)?)
     }
 
+    // `from_der` validated the extension framing, so only an absent
+    // extension yields `None` here. The inner value is still unparsed.
+    fn basic_constraints_value(&self) -> Option<&[u8]> {
+        find_extension(self.extensions_raw()?, oid::BASIC_CONSTRAINTS)
+    }
+
     /// The parsed `basicConstraints` extension if present and well-formed,
-    /// else `None`. `path_len` is exposed but NOT enforced by
+    /// else `None` (absent or malformed). `path_len` is exposed but NOT enforced by
     /// [`verify_chain`] (scope D-4). NOT a trust decision.
     #[must_use]
     pub fn basic_constraints(&self) -> Option<BasicConstraints> {
-        BasicConstraints::parse(find_extension(
-            self.extensions.as_deref()?,
-            oid::BASIC_CONSTRAINTS,
-        )?)
+        BasicConstraints::parse(self.basic_constraints_value()?)
+    }
+
+    /// TLCP allows an absent extension, but a present value must decode as
+    /// a non-CA. Check presence before parsing because `basic_constraints()`
+    /// returns `None` in both the absent and malformed cases.
+    #[cfg(feature = "tlcp")]
+    pub(crate) fn basic_constraints_allow_leaf(&self) -> bool {
+        let Some(value) = self.basic_constraints_value() else {
+            return true;
+        };
+        BasicConstraints::parse(value).is_some_and(|bc| !bc.is_ca)
     }
 
     /// Whether the `subject` Name is empty (a `SEQUENCE` with no content).
@@ -1042,6 +1050,14 @@ mod v1_8_tests {
         let leaf = cert(&ik, &in_, &ln, &lk.public_key(), &bad_ku_ext);
         assert!(leaf.key_usage().is_none());
         assert!(!verify_chain(&[leaf, bad_int], &[root], None));
+    }
+
+    #[test]
+    fn der_profile_basic_constraints_ca() {
+        // FALSE is the default and must be omitted. TRUE must be FF.
+        for byte in 0x00..=0xFE {
+            assert!(BasicConstraints::parse(&[0x30, 0x03, 0x01, 0x01, byte]).is_none());
+        }
     }
 
     #[test]
@@ -1373,6 +1389,14 @@ mod tests {
         let mut both = e1;
         both.extend_from_slice(&e2);
         assert!(check_extensions_shape(&tlv(0x30, &both)).is_some());
+    }
+
+    #[test]
+    fn der_profile_extension_critical() {
+        for byte in [0x00, 0x01, 0x7F] {
+            let ext = extension(&[0x55, 0x1D, 0x13], Some(byte), &[0x30, 0x00]);
+            assert!(check_extensions_shape(&tlv(0x30, &ext)).is_none());
+        }
     }
 
     #[test]

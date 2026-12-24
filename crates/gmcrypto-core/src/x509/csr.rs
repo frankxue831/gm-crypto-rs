@@ -506,9 +506,10 @@ impl CertificationRequest {
     /// (no trailing fields), `version == 0` (`v1`), `subject` outer `SEQUENCE`
     /// TLV framing (without parsing or validating interior RDNs/AVAs), SM2
     /// `subjectPKInfo` (`id-ecPublicKey` + `sm2p256v1` + 65-byte uncompressed
-    /// on-curve non-identity point), `[0] IMPLICIT Attributes` TLV framing
-    /// (and single-`extensionRequest` `Extensions` framing, keeping attribute
-    /// values and `extnValue` payloads raw), `signatureAlgorithm`
+    /// on-curve non-identity point), DER ordering of `[0] IMPLICIT Attributes`
+    /// and each non-empty attribute value set, and framing of a single
+    /// optional `extensionRequest`. Attribute values and `extnValue` payloads
+    /// stay raw. It also checks `signatureAlgorithm`
     /// (`sm2-sign-with-sm3`, absent or `NULL` parameters), and outer
     /// `signature` `BIT STRING` framing (`unused_bits == 0`, non-empty
     /// payload, no trailing bytes).
@@ -693,11 +694,19 @@ struct ParsedAttributes<'a> {
 /// any malformed inner TLV framing.
 fn parse_attributes(mut cur: &[u8]) -> Option<ParsedAttributes<'_>> {
     let mut ext_req: Option<&[u8]> = None;
+    // Both SET OF levels are ordered by complete DER encodings (X.690 §11.6).
+    let mut previous_attr: &[u8] = &[];
     while !cur.is_empty() {
         let (attr_body, next) = reader::read_sequence(cur)?;
+        let attr = &cur[..cur.len() - next.len()];
+        if attr < previous_attr {
+            return None;
+        }
+        previous_attr = attr;
         let (attr_oid, after_oid) = reader::read_oid(attr_body)?;
         let (values_body, after_set) = reader::read_set(after_oid)?;
-        if !after_set.is_empty() {
+        // RFC 2986 §4.1 requires SET SIZE (1..MAX) OF AttributeValue.
+        if !after_set.is_empty() || values_body.is_empty() {
             return None;
         }
         if attr_oid == oid::EXTENSION_REQUEST {
@@ -708,8 +717,13 @@ fn parse_attributes(mut cur: &[u8]) -> Option<ParsedAttributes<'_>> {
             ext_req = Some(values_body);
         } else {
             let mut vals = values_body;
+            let mut previous_value: &[u8] = &[];
             while !vals.is_empty() {
-                let (_, vnext) = reader::read_any_tlv(vals)?;
+                let (value, vnext) = reader::read_any_tlv(vals)?;
+                if value < previous_value {
+                    return None;
+                }
+                previous_value = value;
                 vals = vnext;
             }
         }
@@ -726,6 +740,39 @@ mod tests {
     use core::net::{Ipv4Addr, Ipv6Addr};
     use getrandom::SysRng;
     use subtle::ConstantTimeEq;
+
+    fn attribute(oid_bytes: &[u8], values: &[u8]) -> Vec<u8> {
+        let mut body = Vec::new();
+        writer::write_oid(&mut body, oid_bytes);
+        writer::write_set(&mut body, values);
+        let mut attr = Vec::new();
+        writer::write_sequence(&mut attr, &body);
+        attr
+    }
+
+    #[test]
+    fn der_profile_csr_attribute_requires_values() {
+        // The outer Attributes may be empty. Each Attribute needs a value.
+        assert!(parse_attributes(&[]).is_some());
+        assert!(parse_attributes(&attribute(&[0x2A, 0x03], &[])).is_none());
+    }
+
+    #[test]
+    fn der_profile_csr_attribute_order() {
+        // The shorter SEQUENCE sorts first even though its OID sorts last.
+        let short = attribute(&[0x2A, 0x04], &[0x04, 0x01, 0x42]);
+        let long = attribute(&[0x2A, 0x03], &[0x04, 0x02, 0x11, 0x22]);
+        assert!(parse_attributes(&[short.as_slice(), &long].concat()).is_some());
+        assert!(parse_attributes(&[long, short].concat()).is_none());
+    }
+
+    #[test]
+    fn der_profile_csr_value_order() {
+        let ordered = [0x04, 0x01, 0x42, 0x04, 0x02, 0x11, 0x22];
+        let reversed = [0x04, 0x02, 0x11, 0x22, 0x04, 0x01, 0x42];
+        assert!(parse_attributes(&attribute(&[0x2A, 0x03], &ordered)).is_some());
+        assert!(parse_attributes(&attribute(&[0x2A, 0x03], &reversed)).is_none());
+    }
 
     #[test]
     fn round_trip_basic_der_and_pem() {
