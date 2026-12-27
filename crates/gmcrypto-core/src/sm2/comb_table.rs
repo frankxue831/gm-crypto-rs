@@ -56,53 +56,44 @@ pub const WINDOW_SIZE: usize = 1 << WINDOW_BITS;
 /// `256 / WINDOW_BITS` = number of windows over a 256-bit scalar.
 pub const NUM_WINDOWS: usize = 256 / WINDOW_BITS;
 
-/// Comb table: 64 sub-tables of 16 entries each.
+/// Comb table: 64 sub-tables of 16 entries each, stored directly on the heap.
 ///
-/// `Box`-ed because the inline size (~96 KB) is too large to put on
-/// the stack at construction time; the lazy-init helper allocates
-/// once and stashes the pointer in [`spin::Once`].
+/// The inner 96 KB array is built in a `Vec` and converted in place into a
+/// `Box<[[ProjectivePoint; WINDOW_SIZE]; NUM_WINDOWS]>` via
+/// `into_boxed_slice().try_into()`, so the 96 KB array is never materialized
+/// on the stack.
 pub struct CombTable {
-    pub sub_tables: [[ProjectivePoint; WINDOW_SIZE]; NUM_WINDOWS],
+    pub sub_tables: alloc::boxed::Box<[[ProjectivePoint; WINDOW_SIZE]; NUM_WINDOWS]>,
 }
 
-static COMB_TABLE: Once<&'static CombTable> = Once::new();
+static COMB_TABLE: Once<CombTable> = Once::new();
 
 /// Get a reference to the lazily-initialized comb table.
 ///
-/// First call builds the table on the heap, leaks it (one-time
-/// allocation per process), and stores the `&'static` reference.
-/// Subsequent calls return the cached reference. The build path
-/// is variable-time — fine, since `G` is public.
+/// First call builds the table directly on the heap and stores the `CombTable`
+/// handle (a single heap pointer) inside [`spin::Once`]. Subsequent calls
+/// return the cached reference. The build path is variable-time — fine, since
+/// `G` is public.
 pub fn comb_table() -> &'static CombTable {
-    COMB_TABLE.call_once(|| {
-        let table = build_comb_table();
-        // Leak the Box → &'static. The table lives for the rest of
-        // the process; this is the standard one-time-init pattern
-        // for "lazy global, never freed".
-        alloc::boxed::Box::leak(table)
-    })
+    COMB_TABLE.call_once(build_comb_table)
 }
 
-/// Build the comb table from scratch.
+/// Build the comb table from scratch directly on the heap.
 ///
 /// Walks the windows from LSB to MSB:
 /// - `T[0][j] = j·G` for `j ∈ 0..=15`.
 /// - `T[i][j] = T[i-1][j].double()` applied `WINDOW_BITS` times for
 ///   `i > 0` (i.e. `T[i][j] = j · 2^(4i) · G`).
 ///
-/// Variable-time — `G` is public. The intermediate Vec routes the
-/// 96 KB allocation through the heap; the array itself is never
-/// constructed on the stack.
-#[allow(clippy::large_stack_arrays)]
-fn build_comb_table() -> alloc::boxed::Box<CombTable> {
+/// Variable-time — `G` is public. Converting `Vec::into_boxed_slice()` into
+/// `Box<[[ProjectivePoint; WINDOW_SIZE]; NUM_WINDOWS]>` reuses the heap buffer
+/// in place without copying or materializing the 96 KB array on the stack.
+fn build_comb_table() -> CombTable {
     use alloc::boxed::Box;
 
     let g = ProjectivePoint::generator();
     let identity = ProjectivePoint::identity();
 
-    // Stack-allocated 96 KB array would risk overflow on small targets.
-    // Box::new on a stack-built array is the issue; use a Vec-backed
-    // approach to route through the heap allocator directly.
     let mut sub_tables: alloc::vec::Vec<[ProjectivePoint; WINDOW_SIZE]> =
         alloc::vec::Vec::with_capacity(NUM_WINDOWS);
 
@@ -116,24 +107,24 @@ fn build_comb_table() -> alloc::boxed::Box<CombTable> {
 
     // T[i][j] = T[i-1][j].double() applied WINDOW_BITS times.
     for i in 1..NUM_WINDOWS {
-        let prev = sub_tables[i - 1];
         let mut row = [identity; WINDOW_SIZE];
-        for j in 0..WINDOW_SIZE {
-            let mut p = prev[j];
+        for (j, slot) in row.iter_mut().enumerate() {
+            let mut p = sub_tables[i - 1][j];
             for _ in 0..WINDOW_BITS {
                 p = p.double();
             }
-            row[j] = p;
+            *slot = p;
         }
         sub_tables.push(row);
     }
 
-    // Convert Vec → fixed array → Box.
-    let arr: [[ProjectivePoint; WINDOW_SIZE]; NUM_WINDOWS] = sub_tables
+    // In-place heap conversion: Vec<[_; 16]> -> Box<[[_; 16]]> -> Box<[[_; 16]; 64]>.
+    let boxed: Box<[[ProjectivePoint; WINDOW_SIZE]; NUM_WINDOWS]> = sub_tables
+        .into_boxed_slice()
         .try_into()
         .map_err(|_| ())
         .expect("comb-table sub-table count must match NUM_WINDOWS");
-    Box::new(CombTable { sub_tables: arr })
+    CombTable { sub_tables: boxed }
 }
 
 #[cfg(test)]

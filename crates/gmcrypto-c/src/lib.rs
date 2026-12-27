@@ -2928,6 +2928,7 @@ pub unsafe extern "C" fn gmcrypto_sm2_pubkey_free(key: *mut gmcrypto_sm2_pubkey_
 
 /// Emit a password-encrypted PKCS#8 PEM blob containing the SM2
 /// private key. PBES2 / PBKDF2-HMAC-SM3 / SM4-CBC per RFC 8018.
+/// `pbkdf2_iters` must be in `1..=10_000_000`, as required for import.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm2_privkey_to_pkcs8(
     key: *const gmcrypto_sm2_privkey_t,
@@ -3350,9 +3351,17 @@ pub unsafe extern "C" fn gmcrypto_sm2_encrypt_c1c3c2(
     })
 }
 
+/// Maximum raw SM2 ciphertext length accepted by
+/// [`gmcrypto_sm2_decrypt_c1c3c2`] and
+/// [`gmcrypto_sm2_decrypt_c1c2c3_legacy`]: `C1(65) + C3(32)` plus the DER
+/// envelope plaintext ceiling (`16 MiB - 110` bytes), so re-encoding into
+/// GM/T 0009 DER can never hit the 16 MiB writer limit.
+const SM2_RAW_MAX_CT_LEN: usize = 65 + 32 + (16 * 1024 * 1024 - 1 - (2 * 35 + 34 + 5));
+
 /// SM2 private-key decrypt of a modern raw byte-concat
 /// `C1 || C3 || C2` ciphertext. Input length must be at least
-/// `65 + 32 + 1 = 98` bytes (C1 + C3 + at least one C2 byte).
+/// `65 + 32 = 97` bytes (C1 + C3 + C2, where C2 may be empty) and at most
+/// `65 + 32 + (16 MiB - 110)` bytes.
 ///
 /// Same failure-mode posture as [`gmcrypto_sm2_decrypt`]: single
 /// [`GMCRYPTO_ERR`] on any failure mode (malformed input, off-curve
@@ -3369,7 +3378,7 @@ pub unsafe extern "C" fn gmcrypto_sm2_decrypt_c1c3c2(
     out_actual_len: *mut usize,
 ) -> c_int {
     ffi_guard(|| {
-        if key.is_null() {
+        if key.is_null() || raw_ct_len > SM2_RAW_MAX_CT_LEN {
             return GMCRYPTO_ERR;
         }
         let c = match unsafe { try_slice(raw_ct, raw_ct_len) } {
@@ -3414,7 +3423,7 @@ pub unsafe extern "C" fn gmcrypto_sm2_decrypt_c1c2c3_legacy(
     out_actual_len: *mut usize,
 ) -> c_int {
     ffi_guard(|| {
-        if key.is_null() {
+        if key.is_null() || raw_ct_len > SM2_RAW_MAX_CT_LEN {
             return GMCRYPTO_ERR;
         }
         let c = match unsafe { try_slice(raw_ct, raw_ct_len) } {

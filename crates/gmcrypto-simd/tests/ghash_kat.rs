@@ -29,7 +29,7 @@
 
 #[cfg(target_arch = "x86_64")]
 use gmcrypto_simd::ghash::ghash_mul_clmul;
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 use gmcrypto_simd::ghash::ghash_mul_pmull;
 use gmcrypto_simd::ghash::ghash_mul_software;
 
@@ -75,7 +75,7 @@ fn ghash_nist_triple_clmul() {
     assert_eq!(got, Y);
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[test]
 fn ghash_nist_triple_pmull() {
     if !gmcrypto_simd::has_pmull() {

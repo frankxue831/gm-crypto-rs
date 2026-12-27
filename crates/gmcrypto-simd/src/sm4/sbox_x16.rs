@@ -49,17 +49,15 @@ pub fn sbox_x16_scalar(input: &[u8; 16]) -> [u8; 16] {
 #[must_use]
 #[inline]
 pub fn sbox_x16(input: &[u8; 16]) -> [u8; 16] {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     {
-        // SAFETY: NEON is a baseline architectural feature on
-        // `aarch64` (ARMv8 reference manual mandates Advanced SIMD
-        // on every conforming implementation). The intrinsics in
-        // `super::neon` are guaranteed available; no runtime CPU
-        // detect needed. Fixed-size array reference in; fixed-size
-        // array out — no raw pointers cross the unsafe boundary.
+        // SAFETY: `target_feature = "neon"` is enabled for this build
+        // (baseline on standard aarch64 targets; softfloat / `-neon` targets
+        // take the scalar fallback below). Fixed-size array reference in;
+        // fixed-size array out — no raw pointers cross the unsafe boundary.
         unsafe { sbox_x16_neon(input) }
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
     {
         sbox_x16_scalar(input)
     }
@@ -69,10 +67,10 @@ pub fn sbox_x16(input: &[u8; 16]) -> [u8; 16] {
 ///
 /// # Safety
 ///
-/// Caller must be running on `aarch64` (NEON is baseline; no
-/// runtime feature check needed). The public dispatch entry
-/// [`sbox_x16`] gates this via `cfg(target_arch = "aarch64")`.
-#[cfg(target_arch = "aarch64")]
+/// Caller must be running on `aarch64` with NEON enabled. The public dispatch
+/// entry [`sbox_x16`] gates this via
+/// `cfg(all(target_arch = "aarch64", target_feature = "neon"))`.
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[allow(unsafe_op_in_unsafe_fn)]
 pub unsafe fn sbox_x16_neon(input: &[u8; 16]) -> [u8; 16] {
     super::neon::sbox_x16_impl(input)

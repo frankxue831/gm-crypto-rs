@@ -36,7 +36,7 @@ pub(crate) mod scalar;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod avx2;
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 pub(crate) mod neon;
 
 // v1.16 — GFNI kernel on x86_64 with rustc >= 1.89 (build.rs cfg); its

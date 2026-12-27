@@ -1692,6 +1692,100 @@ fn sm2_encrypt_c1c3c2_round_trip_via_ffi() {
 }
 
 #[test]
+fn sm2_raw_decrypt_empty_c2_oversized_and_pkcs8_iters_bounds() {
+    let (priv_ptr, pub_ptr) = fresh_sm2_keys();
+
+    // Empty C2 (97-byte raw ciphertext) round-trips cleanly.
+    let mut ct_empty = [0u8; 128];
+    let mut ct_empty_len = 0usize;
+    assert_eq!(
+        unsafe {
+            gmcrypto_sm2_encrypt_c1c3c2(
+                pub_ptr,
+                core::ptr::null(),
+                0,
+                ct_empty.as_mut_ptr(),
+                ct_empty.len(),
+                &mut ct_empty_len,
+            )
+        },
+        GMCRYPTO_OK
+    );
+    assert_eq!(ct_empty_len, 97);
+    let mut pt_empty_len = 99usize;
+    assert_eq!(
+        unsafe {
+            gmcrypto_sm2_decrypt_c1c3c2(
+                priv_ptr,
+                ct_empty.as_ptr(),
+                ct_empty_len,
+                core::ptr::null_mut(),
+                0,
+                &mut pt_empty_len,
+            )
+        },
+        GMCRYPTO_OK
+    );
+    assert_eq!(pt_empty_len, 0);
+
+    // Oversized raw ciphertexts above the 16 MiB DER envelope ceiling are
+    // rejected up-front before decoding or re-encoding (no panic/abort).
+    let oversized_len = 65 + 32 + (16 * 1024 * 1024 - 109);
+    let dummy_byte = 0x04u8;
+    let mut pt_back = [0u8; 32];
+    let mut pt_len = 0usize;
+    assert_eq!(
+        unsafe {
+            gmcrypto_sm2_decrypt_c1c3c2(
+                priv_ptr,
+                &dummy_byte,
+                oversized_len,
+                pt_back.as_mut_ptr(),
+                pt_back.len(),
+                &mut pt_len,
+            )
+        },
+        GMCRYPTO_ERR
+    );
+    assert_eq!(
+        unsafe {
+            gmcrypto_sm2_decrypt_c1c2c3_legacy(
+                priv_ptr,
+                &dummy_byte,
+                oversized_len,
+                pt_back.as_mut_ptr(),
+                pt_back.len(),
+                &mut pt_len,
+            )
+        },
+        GMCRYPTO_ERR
+    );
+
+    // Exported PKCS#8 rejects iterations above PBKDF2_MAX_ITERATIONS.
+    let mut pem_buf = [0u8; 512];
+    let mut pem_len = 0usize;
+    assert_eq!(
+        unsafe {
+            gmcrypto_sm2_privkey_to_pkcs8(
+                priv_ptr,
+                b"pw".as_ptr(),
+                2,
+                gmcrypto_core::pkcs8::PBKDF2_MAX_ITERATIONS + 1,
+                pem_buf.as_mut_ptr(),
+                pem_buf.len(),
+                &mut pem_len,
+            )
+        },
+        GMCRYPTO_ERR
+    );
+
+    unsafe {
+        gmcrypto_sm2_privkey_free(priv_ptr);
+        gmcrypto_sm2_pubkey_free(pub_ptr);
+    }
+}
+
+#[test]
 fn sm2_decrypt_c1c2c3_legacy_via_ffi() {
     // Construct a legacy C1||C2||C3 ciphertext via the gmcrypto-core
     // surface (no encode-legacy emit fn — by design).

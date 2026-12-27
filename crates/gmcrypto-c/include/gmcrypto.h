@@ -1434,6 +1434,7 @@ gmcrypto_sm2_privkey_t *gmcrypto_sm2_privkey_generate_with_rng(gmcrypto_rng_call
 /*
  Emit a password-encrypted PKCS#8 PEM blob containing the SM2
  private key. PBES2 / PBKDF2-HMAC-SM3 / SM4-CBC per RFC 8018.
+ `pbkdf2_iters` must be in `1..=10_000_000`, as required for import.
  */
 
 int gmcrypto_sm2_privkey_to_pkcs8(const gmcrypto_sm2_privkey_t *key,
@@ -1549,7 +1550,8 @@ int gmcrypto_sm2_encrypt_c1c3c2(const gmcrypto_sm2_pubkey_t *key,
 /*
  SM2 private-key decrypt of a modern raw byte-concat
  `C1 || C3 || C2` ciphertext. Input length must be at least
- `65 + 32 + 1 = 98` bytes (C1 + C3 + at least one C2 byte).
+ `65 + 32 = 97` bytes (C1 + C3 + C2, where C2 may be empty) and at most
+ `65 + 32 + (16 MiB - 110)` bytes.
 
  Same failure-mode posture as [`gmcrypto_sm2_decrypt`]: single
  [`GMCRYPTO_ERR`] on any failure mode (malformed input, off-curve

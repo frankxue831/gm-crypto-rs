@@ -12,7 +12,7 @@
 //! so the translation is cleaner than the AVX2 path (which has to
 //! mask after `_mm256_srli_epi16` to avoid inter-byte bleed).
 
-#![cfg(target_arch = "aarch64")]
+#![cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 
 use core::arch::aarch64::{
     uint8x16_t, vandq_u8, vdupq_n_u8, veorq_u8, vld1q_u8, vorrq_u8, vshlq_n_u8, vshrq_n_u8,
