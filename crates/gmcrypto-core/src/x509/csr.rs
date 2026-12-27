@@ -293,7 +293,9 @@ impl CsrBuilder {
     /// requested `subjectAltName` extension (`2.5.29.17`).
     ///
     /// Must be non-empty printable ASCII (`0x20..=0x7E`); invalid names fail at
-    /// sign time.
+    /// sign time. The `subjectAltName` extension is marked `critical` when the
+    /// CSR's `subject` is an empty `Name` (`30 00`) per RFC 5280 §4.1.2.6 /
+    /// §4.2.1.6, and non-critical otherwise.
     #[must_use]
     pub fn san_dns(mut self, dns_name: impl Into<String>) -> Self {
         self.san_dns.push(dns_name.into());
@@ -302,6 +304,9 @@ impl CsrBuilder {
 
     /// Append an IPv4 or IPv6 address (`iPAddress`, `[7] IMPLICIT OCTET STRING`)
     /// to the CSR's requested `subjectAltName` extension (`2.5.29.17`).
+    ///
+    /// Marked `critical` when the CSR's `subject` is an empty `Name` (`30 00`)
+    /// per RFC 5280 §4.1.2.6 / §4.2.1.6, and non-critical otherwise.
     #[must_use]
     pub fn san_ip(mut self, ip: IpAddr) -> Self {
         self.san_ips.push(ip);
@@ -353,7 +358,9 @@ impl CsrBuilder {
         let public_key = key.public_key();
         let spki_der = spki::encode(&public_key);
 
-        let (attributes_content, extension_request) = self.encode_attributes()?;
+        let subject_is_empty =
+            reader::read_sequence(&subject_der).is_none_or(|(content, _)| content.is_empty());
+        let (attributes_content, extension_request) = self.encode_attributes(subject_is_empty)?;
 
         // CertificationRequestInfo ::= SEQUENCE {
         //   version INTEGER (0),
@@ -404,7 +411,10 @@ impl CsrBuilder {
         })
     }
 
-    fn encode_attributes(&self) -> Result<(Vec<u8>, Option<Vec<u8>>), crate::Error> {
+    fn encode_attributes(
+        &self,
+        subject_is_empty: bool,
+    ) -> Result<(Vec<u8>, Option<Vec<u8>>), crate::Error> {
         let mut exts_body = Vec::new();
 
         if let Some((ku, critical)) = self.key_usage {
@@ -441,7 +451,13 @@ impl CsrBuilder {
             }
             let mut san_seq = Vec::with_capacity(san_body.len() + 4);
             writer::write_sequence(&mut san_seq, &san_body);
-            write_extension(&mut exts_body, oid::SUBJECT_ALT_NAME, false, &san_seq);
+            // RFC 5280 §4.1.2.6 / §4.2.1.6: SAN MUST be critical when subject is empty.
+            write_extension(
+                &mut exts_body,
+                oid::SUBJECT_ALT_NAME,
+                subject_is_empty,
+                &san_seq,
+            );
         }
 
         if exts_body.is_empty() {
@@ -695,14 +711,14 @@ struct ParsedAttributes<'a> {
 fn parse_attributes(mut cur: &[u8]) -> Option<ParsedAttributes<'_>> {
     let mut ext_req: Option<&[u8]> = None;
     // Both SET OF levels are ordered by complete DER encodings (X.690 §11.6).
-    let mut previous_attr: &[u8] = &[];
+    let mut previous_attr: Option<&[u8]> = None;
     while !cur.is_empty() {
         let (attr_body, next) = reader::read_sequence(cur)?;
         let attr = &cur[..cur.len() - next.len()];
-        if attr < previous_attr {
+        if previous_attr.is_some_and(|prev| attr <= prev) {
             return None;
         }
-        previous_attr = attr;
+        previous_attr = Some(attr);
         let (attr_oid, after_oid) = reader::read_oid(attr_body)?;
         let (values_body, after_set) = reader::read_set(after_oid)?;
         // RFC 2986 §4.1 requires SET SIZE (1..MAX) OF AttributeValue.
@@ -717,13 +733,13 @@ fn parse_attributes(mut cur: &[u8]) -> Option<ParsedAttributes<'_>> {
             ext_req = Some(values_body);
         } else {
             let mut vals = values_body;
-            let mut previous_value: &[u8] = &[];
+            let mut previous_value: Option<&[u8]> = None;
             while !vals.is_empty() {
                 let (value, vnext) = reader::read_any_tlv(vals)?;
-                if value < previous_value {
+                if previous_value.is_some_and(|prev| value <= prev) {
                     return None;
                 }
-                previous_value = value;
+                previous_value = Some(value);
                 vals = vnext;
             }
         }
@@ -763,15 +779,31 @@ mod tests {
         let short = attribute(&[0x2A, 0x04], &[0x04, 0x01, 0x42]);
         let long = attribute(&[0x2A, 0x03], &[0x04, 0x02, 0x11, 0x22]);
         assert!(parse_attributes(&[short.as_slice(), &long].concat()).is_some());
-        assert!(parse_attributes(&[long, short].concat()).is_none());
+        assert!(parse_attributes(&[long, short.clone()].concat()).is_none());
+        // Duplicate identical attributes rejected (SET OF uniqueness, X.690 §11.6).
+        assert!(parse_attributes(&[short.as_slice(), &short].concat()).is_none());
     }
 
     #[test]
     fn der_profile_csr_value_order() {
         let ordered = [0x04, 0x01, 0x42, 0x04, 0x02, 0x11, 0x22];
         let reversed = [0x04, 0x02, 0x11, 0x22, 0x04, 0x01, 0x42];
+        let duplicate = [0x04, 0x01, 0x42, 0x04, 0x01, 0x42];
         assert!(parse_attributes(&attribute(&[0x2A, 0x03], &ordered)).is_some());
         assert!(parse_attributes(&attribute(&[0x2A, 0x03], &reversed)).is_none());
+        assert!(parse_attributes(&attribute(&[0x2A, 0x03], &duplicate)).is_none());
+    }
+
+    #[test]
+    fn duplicate_extension_oid_in_csr_extension_request_rejected() {
+        let ku = KeyUsage::DIGITAL_SIGNATURE.encode_der().expect("ku");
+        let mut exts = Vec::new();
+        write_extension(&mut exts, oid::KEY_USAGE, true, &ku);
+        write_extension(&mut exts, oid::KEY_USAGE, false, &ku);
+        let mut exts_seq = Vec::new();
+        writer::write_sequence(&mut exts_seq, &exts);
+        let attr = attribute(oid::EXTENSION_REQUEST, &exts_seq);
+        assert!(parse_attributes(&attr).is_none());
     }
 
     #[test]
@@ -902,13 +934,34 @@ mod tests {
         let mut rng = SysRng;
         let key = Sm2PrivateKey::generate(&mut rng).expect("keygen");
 
-        // Empty subject + SAN is valid under RFC 5280.
+        // Empty subject + SAN is valid under RFC 5280 and marks SAN critical (§4.1.2.6).
         let csr = CsrBuilder::new(SubjectName::new())
             .san_dns("empty-subject.example.com")
             .sign(&key, &mut rng)
             .expect("empty subject with SAN");
         assert_eq!(csr.subject_raw(), &[0x30, 0x00]);
         assert!(csr.verify_signature());
+        let ext_req = csr.extension_request_raw().expect("ext req");
+        let (exts_body, rest) = reader::read_sequence(ext_req).expect("exts seq");
+        assert_eq!(rest, []);
+        let (san_ext_body, ext_rest) = reader::read_sequence(exts_body).expect("san ext");
+        assert_eq!(ext_rest, []);
+        let (san_oid, after_oid) = reader::read_oid(san_ext_body).expect("san oid");
+        assert_eq!(san_oid, oid::SUBJECT_ALT_NAME);
+        let (crit_val, _) = reader::read_tlv(after_oid, reader::TAG_BOOLEAN).expect("SAN critical");
+        assert_eq!(crit_val, [0xFF]);
+
+        // Non-empty subject + SAN keeps SAN non-critical.
+        let non_empty_csr = CsrBuilder::new(SubjectName::new().common_name("named.example.com"))
+            .san_dns("named.example.com")
+            .sign(&key, &mut rng)
+            .expect("named subject with SAN");
+        let (ne_exts, _) =
+            reader::read_sequence(non_empty_csr.extension_request_raw().expect("ext req"))
+                .expect("exts");
+        let (ne_san_body, _) = reader::read_sequence(ne_exts).expect("san ext");
+        let (_, ne_after_oid) = reader::read_oid(ne_san_body).expect("san oid");
+        assert_ne!(ne_after_oid.first(), Some(&reader::TAG_BOOLEAN));
 
         // Raw DER Name escape hatch.
         let raw_name = SubjectName::new()
