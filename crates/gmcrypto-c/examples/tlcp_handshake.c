@@ -26,10 +26,10 @@
  * CI syntax-checks this example. Link and run it locally to confirm the
  * toolkit FFI works end-to-end from C.
  *
- * NOTE ON KEYS: only your own PRIVATE key is local; the peer's PUBLIC key
- * arrives in its certificate (see tlcp_verify_pair.c) or out-of-band — the C
- * ABI has no private→public derivation. The two static keypairs below were
- * derived offline for a self-contained demo.
+ * NOTE ON KEYS: only your own PRIVATE key is local (you can also derive your
+ * own public handle via gmcrypto_sm2_privkey_public_key); the peer's PUBLIC
+ * key arrives in its certificate (see tlcp_verify_pair.c) or out-of-band. The
+ * two static keypairs below were derived offline for a self-contained demo.
  *
  * NOTE ON pre_master: TLCP pins it to 48 bytes in BOTH key-exchange variants.
  * ECDHE (shown here) uses the klen=48 KX output directly; the ECC
@@ -74,8 +74,14 @@ int main(void) {
     gmcrypto_sm2_pubkey_t *b_pub = gmcrypto_sm2_pubkey_new(pb);
     gmcrypto_sm2_privkey_t *b_priv = gmcrypto_sm2_privkey_new(db);
     gmcrypto_sm2_pubkey_t *a_pub = gmcrypto_sm2_pubkey_new(pa);
+    GMCRYPTO_ZEROIZE(da, sizeof da);
+    GMCRYPTO_ZEROIZE(db, sizeof db);
     if (!a_priv || !b_pub || !b_priv || !a_pub) {
         fprintf(stderr, "key load failed\n");
+        gmcrypto_sm2_privkey_free(a_priv);
+        gmcrypto_sm2_pubkey_free(b_pub);
+        gmcrypto_sm2_privkey_free(b_priv);
+        gmcrypto_sm2_pubkey_free(a_pub);
         return 1;
     }
 
@@ -87,6 +93,12 @@ int main(void) {
         gmcrypto_sm2_kx_responder_new(b_priv, a_pub, NULL, 0, NULL, 0, klen);
     if (!init || !resp) {
         fprintf(stderr, "kx setup failed\n");
+        gmcrypto_sm2_kx_initiator_free(init);
+        gmcrypto_sm2_kx_responder_free(resp);
+        gmcrypto_sm2_privkey_free(a_priv);
+        gmcrypto_sm2_pubkey_free(b_pub);
+        gmcrypto_sm2_privkey_free(b_priv);
+        gmcrypto_sm2_pubkey_free(a_pub);
         return 1;
     }
 
@@ -96,6 +108,11 @@ int main(void) {
     if (gmcrypto_sm2_kx_responder_respond_unconfirmed(resp, r_a, r_b, pms_b) !=
         GMCRYPTO_OK) {
         fprintf(stderr, "responder failed\n");
+        gmcrypto_sm2_kx_initiator_free(init);
+        gmcrypto_sm2_privkey_free(a_priv);
+        gmcrypto_sm2_pubkey_free(b_pub);
+        gmcrypto_sm2_privkey_free(b_priv);
+        gmcrypto_sm2_pubkey_free(a_pub);
         return 1;
     }
     if (gmcrypto_sm2_kx_initiator_derive_unconfirmed(init, r_b, pms_a) !=
@@ -164,10 +181,22 @@ int main(void) {
     uint8_t transcript_hash[32];
     memset(transcript_hash, 0x33, 32); /* caller's SM3 over handshake msgs */
     uint8_t client_finished[12], server_finished[12];
-    gmcrypto_tlcp_finished_verify_data(master, 0, transcript_hash,
-                                       client_finished);
-    gmcrypto_tlcp_finished_verify_data(master, 1, transcript_hash,
-                                       server_finished);
+    if (gmcrypto_tlcp_finished_verify_data(master, 0, transcript_hash,
+                                           client_finished) != GMCRYPTO_OK ||
+        gmcrypto_tlcp_finished_verify_data(master, 1, transcript_hash,
+                                           server_finished) != GMCRYPTO_OK) {
+        fprintf(stderr, "finished_verify_data failed\n");
+        GMCRYPTO_ZEROIZE(pms_a, 48);
+        GMCRYPTO_ZEROIZE(pms_b, 48);
+        GMCRYPTO_ZEROIZE(master, 48);
+        GMCRYPTO_ZEROIZE(key_block, sizeof key_block);
+        gmcrypto_tlcp_record_keys_cbc_free(keys);
+        gmcrypto_sm2_privkey_free(a_priv);
+        gmcrypto_sm2_pubkey_free(b_pub);
+        gmcrypto_sm2_privkey_free(b_priv);
+        gmcrypto_sm2_pubkey_free(a_pub);
+        return 1;
+    }
     printf("4. Finished verify_data computed (client + server)\n");
 
     /* Wipe secrets the library handed to caller memory (it wipes its own

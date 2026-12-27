@@ -71,6 +71,8 @@ int main(void) {
     gmcrypto_sm2_privkey_t *priv_b = gmcrypto_sm2_privkey_new(d_b);
     if (!priv_a || !priv_b) {
         fprintf(stderr, "privkey_new failed\n");
+        gmcrypto_sm2_privkey_free(priv_a);
+        gmcrypto_sm2_privkey_free(priv_b);
         return 1;
     }
 
@@ -101,6 +103,10 @@ int main(void) {
     gmcrypto_sm2_pubkey_t *pub_b = gmcrypto_sm2_pubkey_new(pub_b_sec1);
     if (!pub_a || !pub_b) {
         fprintf(stderr, "pubkey_new failed\n");
+        gmcrypto_sm2_pubkey_free(pub_a);
+        gmcrypto_sm2_pubkey_free(pub_b);
+        gmcrypto_sm2_privkey_free(priv_a);
+        gmcrypto_sm2_privkey_free(priv_b);
         return 1;
     }
 
@@ -110,6 +116,10 @@ int main(void) {
         priv_a, pub_b, NULL, 0, NULL, 0, KLEN, r_a);
     if (!init) {
         fprintf(stderr, "initiator_new failed\n");
+        gmcrypto_sm2_pubkey_free(pub_a);
+        gmcrypto_sm2_pubkey_free(pub_b);
+        gmcrypto_sm2_privkey_free(priv_a);
+        gmcrypto_sm2_privkey_free(priv_b);
         return 1;
     }
     hexdump("A->B  R_A", r_a, sizeof r_a);
@@ -119,6 +129,11 @@ int main(void) {
         priv_b, pub_a, NULL, 0, NULL, 0, KLEN);
     if (!resp) {
         fprintf(stderr, "responder_new failed\n");
+        gmcrypto_sm2_kx_initiator_free(init);
+        gmcrypto_sm2_pubkey_free(pub_a);
+        gmcrypto_sm2_pubkey_free(pub_b);
+        gmcrypto_sm2_privkey_free(priv_a);
+        gmcrypto_sm2_privkey_free(priv_b);
         return 1;
     }
     uint8_t r_b[GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE];
@@ -127,6 +142,10 @@ int main(void) {
         fprintf(stderr, "respond failed (invalid R_A?)\n");
         gmcrypto_sm2_kx_initiator_free(init);
         gmcrypto_sm2_kx_responder_free(resp);
+        gmcrypto_sm2_pubkey_free(pub_a);
+        gmcrypto_sm2_pubkey_free(pub_b);
+        gmcrypto_sm2_privkey_free(priv_a);
+        gmcrypto_sm2_privkey_free(priv_b);
         return 1;
     }
     hexdump("B->A  R_B", r_b, sizeof r_b);
@@ -139,6 +158,10 @@ int main(void) {
         GMCRYPTO_OK) {
         fprintf(stderr, "confirm failed (S_B mismatch / bad R_B)\n");
         gmcrypto_sm2_kx_responder_free(resp);
+        gmcrypto_sm2_pubkey_free(pub_a);
+        gmcrypto_sm2_pubkey_free(pub_b);
+        gmcrypto_sm2_privkey_free(priv_a);
+        gmcrypto_sm2_privkey_free(priv_b);
         return 1;
     }
     hexdump("A->B  S_A", s_a, sizeof s_a);
@@ -147,26 +170,33 @@ int main(void) {
     uint8_t key_b[KLEN];
     if (gmcrypto_sm2_kx_responder_finish(resp, s_a, key_b) != GMCRYPTO_OK) {
         fprintf(stderr, "finish failed (S_A mismatch)\n");
+        GMCRYPTO_ZEROIZE(key_a, sizeof key_a);
+        gmcrypto_sm2_pubkey_free(pub_a);
+        gmcrypto_sm2_pubkey_free(pub_b);
+        gmcrypto_sm2_privkey_free(priv_a);
+        gmcrypto_sm2_privkey_free(priv_b);
         return 1;
     }
 
     hexdump("K_A", key_a, sizeof key_a);
     hexdump("K_B", key_b, sizeof key_b);
+    int rc = 0;
     if (memcmp(key_a, key_b, KLEN) != 0) {
         fprintf(stderr, "KEY MISMATCH\n");
-        return 1;
+        rc = 1;
+    } else {
+        printf("agreed: both parties hold the same %d-byte key, both tags "
+               "verified\n",
+               KLEN);
     }
-    printf("agreed: both parties hold the same %d-byte key, both tags "
-           "verified\n",
-           KLEN);
 
     /* The caller owns wiping the agreed key. */
-    memset(key_a, 0, sizeof key_a);
-    memset(key_b, 0, sizeof key_b);
+    GMCRYPTO_ZEROIZE(key_a, sizeof key_a);
+    GMCRYPTO_ZEROIZE(key_b, sizeof key_b);
 
     gmcrypto_sm2_privkey_free(priv_a);
     gmcrypto_sm2_privkey_free(priv_b);
     gmcrypto_sm2_pubkey_free(pub_a);
     gmcrypto_sm2_pubkey_free(pub_b);
-    return 0;
+    return rc;
 }

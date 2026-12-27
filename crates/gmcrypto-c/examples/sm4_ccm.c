@@ -23,9 +23,9 @@
  * CI syntax-checks this example. Link and run it locally to confirm the
  * SM4-CCM FFI works end-to-end from C.
  *
- * How CCM differs from the SM4-GCM examples next door:
- *   - It is SINGLE-SHOT only. There is no incremental encryptor/decryptor
- *     pair and no opaque handle — one call each way.
+ * How this single-shot CCM example differs from SM4-GCM:
+ *   - One call each way with no opaque handle (for incremental chunked input
+ *     when total lengths are known up front, see `sm4_ccm_streaming.c`).
  *   - The tag is NOT a separate out-parameter. `_encrypt` writes
  *     `ciphertext || tag` into ONE buffer of `pt_len + tag_len` bytes, and
  *     `_decrypt` takes that same combined buffer plus the `tag_len` that
