@@ -99,8 +99,10 @@ impl Sm4CbcEncryptor {
             self.buffer_len += take;
             data = &data[take..];
             if self.buffer_len == BLOCK_SIZE {
-                let block = self.buffer;
+                let mut block = self.buffer;
                 self.encrypt_one(&block);
+                block.zeroize();
+                self.buffer.zeroize();
                 self.buffer_len = 0;
             }
         }
@@ -109,6 +111,7 @@ impl Sm4CbcEncryptor {
             let mut block = [0u8; BLOCK_SIZE];
             block.copy_from_slice(&data[..BLOCK_SIZE]);
             self.encrypt_one(&block);
+            block.zeroize();
             data = &data[BLOCK_SIZE..];
         }
         // Buffer any trailing partial block.
@@ -149,8 +152,9 @@ impl Sm4CbcEncryptor {
         for i in self.buffer_len..BLOCK_SIZE {
             self.buffer[i] = pad_len;
         }
-        let block = self.buffer;
+        let mut block = self.buffer;
         self.encrypt_one(&block);
+        block.zeroize();
         // `self` is `ZeroizeOnDrop`; take the output so the drop wipes an
         // empty Vec and the caller owns the ciphertext (v1.13).
         core::mem::take(&mut self.output)
@@ -303,9 +307,13 @@ impl Sm4CbcDecryptor {
         if self.buffer_len != 0 {
             return None;
         }
-        let last = self.held_back?;
-        let stripped = strip_pkcs7_block(&last)?;
+        let mut last = self.held_back?;
+        let Some(stripped) = strip_pkcs7_block(&last) else {
+            last.zeroize();
+            return None;
+        };
         self.output.extend_from_slice(&last[..stripped]);
+        last.zeroize();
         // `held_back` stays on `self` so the drop wipes that plaintext block;
         // the caller takes ownership of the assembled output (v1.13).
         Some(core::mem::take(&mut self.output))
@@ -323,10 +331,12 @@ impl Sm4CbcDecryptor {
         // Move any previously-held-back block to the output (it's
         // now confirmed-not-the-last) and replace it with the
         // freshly-decrypted block.
-        if let Some(prev_held) = self.held_back.take() {
+        if let Some(mut prev_held) = self.held_back.take() {
             self.output.extend_from_slice(&prev_held);
+            prev_held.zeroize();
         }
         self.held_back = Some(block);
+        block.zeroize();
     }
 
     /// v0.6 W6 — Batch-decrypt a SIMD_BATCH-block chunk of ciphertext,
@@ -376,8 +386,9 @@ impl Sm4CbcDecryptor {
         }
 
         // 4. Flush prior held_back.
-        if let Some(prev_held) = self.held_back.take() {
+        if let Some(mut prev_held) = self.held_back.take() {
             self.output.extend_from_slice(&prev_held);
+            prev_held.zeroize();
         }
         // 5. Emit pt_blocks[0..N-1] (confirmed-not-last; another block
         //    follows in held_back).
@@ -386,6 +397,7 @@ impl Sm4CbcDecryptor {
         }
         // 6. Hold back the last decrypted block (PKCS#7 candidate).
         self.held_back = Some(pt_blocks[SIMD_BATCH - 1]);
+        pt_blocks.zeroize();
         // 7. Update prev to the last ciphertext of this batch.
         self.prev = saved[SIMD_BATCH - 1];
     }

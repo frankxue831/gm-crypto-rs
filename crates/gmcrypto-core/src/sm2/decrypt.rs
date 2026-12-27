@@ -103,18 +103,22 @@ pub fn decrypt(private: &Sm2PrivateKey, ciphertext_der: &[u8]) -> Result<Vec<u8>
 
     // 3. (x2, y2) = d_B * C1
     let kp = mul_var(private.scalar(), &c1);
-    let (x2, y2) = kp.to_affine().ok_or(crate::Error::Failed)?;
+    let (mut x2, mut y2) = kp.to_affine().ok_or(crate::Error::Failed)?;
 
     // 4. KDF(x2 || y2, |C2|)
     // B-5 (v0.23): guard the C2 length against the SM2 KDF `u32`
     // counter-wrap ceiling before deriving any key material (symmetric
     // with `encrypt`'s guard). Unreachable at sane sizes (≈137 GB).
     if parsed.ciphertext.len() as u64 > KDF_MAX_OUTPUT {
+        x2.zeroize();
+        y2.zeroize();
         return Err(crate::Error::Failed);
     }
     let mut z = [0u8; 64];
     z[..32].copy_from_slice(&x2.retrieve().to_be_bytes());
     z[32..].copy_from_slice(&y2.retrieve().to_be_bytes());
+    x2.zeroize();
+    y2.zeroize();
 
     let mut t = alloc::vec![0u8; parsed.ciphertext.len()];
     kdf(&z, &mut t);
@@ -144,7 +148,7 @@ pub fn decrypt(private: &Sm2PrivateKey, ciphertext_der: &[u8]) -> Result<Vec<u8>
     h.update(&z[..32]);
     h.update(&plaintext);
     h.update(&z[32..]);
-    let u = h.finalize();
+    let mut u = h.finalize();
 
     // 8. Combine the constant-time KDF-zero detection with the MAC
     //    compare into a single `Choice`. Using `&` on `Choice` (defined
@@ -152,7 +156,9 @@ pub fn decrypt(private: &Sm2PrivateKey, ciphertext_der: &[u8]) -> Result<Vec<u8>
     let mac_ok = u.ct_eq(&parsed.hash);
     let valid = mac_ok & !kdf_zero;
 
-    // Wipe the secret-derived (x2 || y2) buffer regardless of outcome.
+    // Wipe the secret-derived (x2 || y2) buffer and computed digest regardless
+    // of outcome.
+    u.zeroize();
     z.zeroize();
 
     if !bool::from(valid) {

@@ -62,9 +62,10 @@ fn p_sm3(secret: &[u8], label: &[u8], seed1: &[u8], seed2: &[u8], out: &mut [u8]
         if offset < out.len() {
             let mut h = HmacSm3::new(secret);
             h.update(&a);
-            let next = h.finalize();
+            let mut next = h.finalize();
             a.zeroize();
-            a = next;
+            a.copy_from_slice(&next);
+            next.zeroize();
         }
     }
     a.zeroize();
