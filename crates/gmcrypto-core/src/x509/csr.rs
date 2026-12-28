@@ -524,8 +524,9 @@ impl CertificationRequest {
     /// `subjectPKInfo` (`id-ecPublicKey` + `sm2p256v1` + 65-byte uncompressed
     /// on-curve non-identity point), DER ordering of `[0] IMPLICIT Attributes`
     /// and each non-empty attribute value set, and framing of a single
-    /// optional `extensionRequest`. Attribute values and `extnValue` payloads
-    /// stay raw. It also checks `signatureAlgorithm`
+    /// optional `extensionRequest` with distinct extension OIDs. Repeated
+    /// attributes and values are allowed for other attribute types. Attribute
+    /// values and `extnValue` payloads stay raw. It also checks `signatureAlgorithm`
     /// (`sm2-sign-with-sm3`, absent or `NULL` parameters), and outer
     /// `signature` `BIT STRING` framing (`unused_bits == 0`, non-empty
     /// payload, no trailing bytes).
@@ -710,12 +711,14 @@ struct ParsedAttributes<'a> {
 /// any malformed inner TLV framing.
 fn parse_attributes(mut cur: &[u8]) -> Option<ParsedAttributes<'_>> {
     let mut ext_req: Option<&[u8]> = None;
-    // Both SET OF levels are ordered by complete DER encodings (X.690 §11.6).
+    // Both SET OF levels use nondecreasing DER order (X.690 §11.6).
+    // Equal elements are allowed (X.680 §28.3 note 3). The single
+    // extensionRequest restriction is checked separately below.
     let mut previous_attr: Option<&[u8]> = None;
     while !cur.is_empty() {
         let (attr_body, next) = reader::read_sequence(cur)?;
         let attr = &cur[..cur.len() - next.len()];
-        if previous_attr.is_some_and(|prev| attr <= prev) {
+        if previous_attr.is_some_and(|prev| attr < prev) {
             return None;
         }
         previous_attr = Some(attr);
@@ -736,7 +739,7 @@ fn parse_attributes(mut cur: &[u8]) -> Option<ParsedAttributes<'_>> {
             let mut previous_value: Option<&[u8]> = None;
             while !vals.is_empty() {
                 let (value, vnext) = reader::read_any_tlv(vals)?;
-                if previous_value.is_some_and(|prev| value <= prev) {
+                if previous_value.is_some_and(|prev| value < prev) {
                     return None;
                 }
                 previous_value = Some(value);
@@ -780,8 +783,8 @@ mod tests {
         let long = attribute(&[0x2A, 0x03], &[0x04, 0x02, 0x11, 0x22]);
         assert!(parse_attributes(&[short.as_slice(), &long].concat()).is_some());
         assert!(parse_attributes(&[long, short.clone()].concat()).is_none());
-        // Duplicate identical attributes rejected (SET OF uniqueness, X.690 §11.6).
-        assert!(parse_attributes(&[short.as_slice(), &short].concat()).is_none());
+        // SET OF permits identical elements under X.680 §28.3 note 3.
+        assert!(parse_attributes(&[short.as_slice(), &short].concat()).is_some());
     }
 
     #[test]
@@ -791,7 +794,7 @@ mod tests {
         let duplicate = [0x04, 0x01, 0x42, 0x04, 0x01, 0x42];
         assert!(parse_attributes(&attribute(&[0x2A, 0x03], &ordered)).is_some());
         assert!(parse_attributes(&attribute(&[0x2A, 0x03], &reversed)).is_none());
-        assert!(parse_attributes(&attribute(&[0x2A, 0x03], &duplicate)).is_none());
+        assert!(parse_attributes(&attribute(&[0x2A, 0x03], &duplicate)).is_some());
     }
 
     #[test]
