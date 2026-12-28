@@ -89,6 +89,13 @@ use zeroize::Zeroize;
 /// reached in practice with a uniform CSPRNG.
 const ENCRYPT_RETRY_BUDGET: usize = 64;
 
+/// Maximum plaintext length whose GM/T 0009 DER `SM2Cipher` `SEQUENCE` body
+/// stays strictly below [`crate::asn1::reader::MAX_DER_LEN`] (16 MiB).
+/// Reserves worst-case framing for two signed 256-bit coordinate INTEGERs
+/// (35 bytes each), the 32-byte `C3` OCTET STRING (34 bytes), and the `C2`
+/// OCTET STRING header (5 bytes).
+const MAX_DER_PLAINTEXT: usize = crate::asn1::reader::MAX_DER_LEN - 1 - (2 * 35 + 34 + 5);
+
 /// Encrypt `plaintext` to recipient `public`, returning a GM/T 0009
 /// DER-encoded ciphertext.
 ///
@@ -109,8 +116,8 @@ const ENCRYPT_RETRY_BUDGET: usize = 64;
 /// Returns [`crate::Error::Failed`] if the recipient public key is the
 /// identity point (a malicious caller could construct one via
 /// [`Sm2PublicKey::from_point`]), if the supplied RNG fails (collapsed
-/// to `Failed`, never a panic), if `plaintext.len()` exceeds the SM2
-/// KDF counter ceiling (`KDF_MAX_OUTPUT`), or if every retry produced
+/// to `Failed`, never a panic), if `plaintext.len()` exceeds the DER
+/// envelope budget (16 MiB minus 110 bytes), or if every retry produced
 /// an all-zeros KDF output.
 pub fn encrypt<R: TryCryptoRng>(
     public: &Sm2PublicKey,
@@ -120,11 +127,10 @@ pub fn encrypt<R: TryCryptoRng>(
     if bool::from(public.point().is_identity()) {
         return Err(crate::Error::Failed);
     }
-    // B-5 (v0.23): SM2's KDF uses a `u32` block counter. Past
-    // `32·(2^32−1)` output bytes the counter wraps and the KDF stream
-    // repeats. Unreachable at sane sizes (≈137 GB); guard anyway since
-    // `encrypt` is already fallible.
-    if plaintext.len() as u64 > KDF_MAX_OUTPUT {
+    // B-5 (v0.23) + DER length ceiling: stay under both the 16 MiB DER
+    // envelope limit (so `asn1::ciphertext::encode` never panics) and SM2's
+    // `u32` KDF block-counter ceiling (`32·(2^32−1)`).
+    if plaintext.len() > MAX_DER_PLAINTEXT || plaintext.len() as u64 > KDF_MAX_OUTPUT {
         return Err(crate::Error::Failed);
     }
     for _ in 0..ENCRYPT_RETRY_BUDGET {
@@ -400,6 +406,13 @@ mod tests {
         let x = Fp::new(&U256::ONE);
         let y = Fp::new(&U256::ONE);
         assert!(!point_on_curve(&x, &y));
+    }
+
+    #[test]
+    fn encrypt_reserves_space_for_the_der_envelope() {
+        let key = Sm2PrivateKey::from_bytes_be(&[0x11; 32]).expect("test key");
+        let oversized = alloc::vec![0; MAX_DER_PLAINTEXT + 1];
+        assert!(encrypt(&key.public_key(), &oversized, &mut getrandom::SysRng).is_err());
     }
 
     /// Encrypt rejects an identity-point public key. (Same-style

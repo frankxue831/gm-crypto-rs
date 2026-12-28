@@ -89,7 +89,7 @@ fn scalar_lane_position_sweep() {
 /// Direct NEON path on aarch64 hosts. NEON is compile-time
 /// baseline so the test always runs on aarch64 without a runtime
 /// detect.
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[test]
 fn neon_lane_position_sweep() {
     use gmcrypto_simd::sm4::sbox_x16::sbox_x16_neon;

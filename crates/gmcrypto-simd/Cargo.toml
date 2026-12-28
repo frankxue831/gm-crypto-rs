@@ -51,13 +51,14 @@ crate-type = ["rlib"]
 # surface and reaches no public `gmcrypto-core` API, so a breaking
 # `cpufeatures` release is an internal-only bump (not a `gmcrypto-core` SemVer
 # event).
-# 0.3.1 fixes macro-generated deprecation errors on Rust 1.99 and retains
-# Rust 1.87 (MSRV) support; keep both architecture requirements at that minimum.
+# 0.3.2 fixes Linux/Android aarch64 `aes` feature detection (requiring both
+# HWCAP_AES and HWCAP_PMULL instead of ORing them) and retains Rust 1.87 MSRV
+# plus Rust 1.99 macro cleanliness; keep both architecture requirements aligned.
 [target.'cfg(target_arch = "x86_64")'.dependencies]
-cpufeatures = "0.3.1"
+cpufeatures = "0.3.2"
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
-cpufeatures = "0.3.1"
+cpufeatures = "0.3.2"
 
 [lints.rust]
 # v0.5 W4 phase 2 / Q5.11 addendum — `unsafe_code = "forbid"` is

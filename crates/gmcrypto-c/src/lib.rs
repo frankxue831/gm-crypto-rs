@@ -2987,6 +2987,7 @@ pub unsafe extern "C" fn gmcrypto_sm2_pubkey_free(key: *mut gmcrypto_sm2_pubkey_
 
 /// Emit a password-encrypted PKCS#8 PEM blob containing the SM2
 /// private key. PBES2 / PBKDF2-HMAC-SM3 / SM4-CBC per RFC 8018.
+/// `pbkdf2_iters` must be in `1..=10_000_000`, as required for import.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm2_privkey_to_pkcs8(
     key: *const gmcrypto_sm2_privkey_t,
@@ -3413,9 +3414,47 @@ pub unsafe extern "C" fn gmcrypto_sm2_encrypt_c1c3c2(
     })
 }
 
+const SM2_RAW_OVERHEAD: usize = GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE + GMCRYPTO_SM3_DIGEST_SIZE;
+// Exclusive upper bound before forming a slice. Check the exact DER size below.
+const SM2_RAW_LEN_LIMIT: usize = SM2_RAW_OVERHEAD + gmcrypto_core::asn1::reader::MAX_DER_LEN;
+
+/// Both raw formats contain the same uncompressed C1 prefix and a 32-byte C3.
+/// Near the DER limit, use the actual INTEGER encodings to preserve reads of
+/// older ciphertexts whose coordinates need less than the worst-case space.
+fn raw_sm2_fits_der(raw: &[u8]) -> bool {
+    use gmcrypto_core::asn1::{reader::MAX_DER_LEN, writer::write_integer};
+    let Some(c2_len) = raw.len().checked_sub(SM2_RAW_OVERHEAD) else {
+        return false;
+    };
+    // Each coordinate takes at most 35 bytes. C3 takes 34 and the C2 header
+    // takes exactly 5 in the near-limit case.
+    if c2_len < MAX_DER_LEN - (2 * 35 + 34 + 5) {
+        return true;
+    }
+    let mut coordinates = Vec::with_capacity(70);
+    write_integer(&mut coordinates, &raw[1..33]);
+    write_integer(&mut coordinates, &raw[33..65]);
+    c2_len < MAX_DER_LEN - (coordinates.len() + 34 + 5)
+}
+
+#[test]
+fn raw_sm2_der_boundary_depends_on_c1() {
+    use gmcrypto_core::asn1::reader::MAX_DER_LEN;
+    let mut raw = vec![0; SM2_RAW_OVERHEAD + MAX_DER_LEN - 109];
+    raw[0] = 4;
+    raw[1] = 0x80;
+    raw[33] = 0x7f;
+    assert!(raw_sm2_fits_der(&raw));
+    raw[33] = 0x80;
+    assert!(!raw_sm2_fits_der(&raw));
+    assert!(raw_sm2_fits_der(&raw[..raw.len() - 1]));
+}
+
 /// SM2 private-key decrypt of a modern raw byte-concat
 /// `C1 || C3 || C2` ciphertext. Input length must be at least
-/// `65 + 32 + 1 = 98` bytes (C1 + C3 + at least one C2 byte).
+/// `65 + 32 = 97` bytes (C1 + C3 + C2, where C2 may be empty). Both
+/// raw formats require the re-encoded DER SEQUENCE body to fit below
+/// 16 MiB. C2 up to 16 MiB minus 110 bytes always fits.
 ///
 /// Same failure-mode posture as [`gmcrypto_sm2_decrypt`]: single
 /// [`GMCRYPTO_ERR`] on any failure mode (malformed input, off-curve
@@ -3432,12 +3471,13 @@ pub unsafe extern "C" fn gmcrypto_sm2_decrypt_c1c3c2(
     out_actual_len: *mut usize,
 ) -> c_int {
     ffi_guard(|| {
-        if key.is_null() {
+        if key.is_null() || raw_ct_len >= SM2_RAW_LEN_LIMIT {
             return GMCRYPTO_ERR;
         }
+        // SAFETY: the caller supplies raw_ct_len readable bytes or a null pointer.
         let c = match unsafe { try_slice(raw_ct, raw_ct_len) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
+            Some(s) if raw_sm2_fits_der(s) => s,
+            _ => return GMCRYPTO_ERR,
         };
         // Raw bytes → Sm2Ciphertext → DER bytes → sm2::decrypt.
         let parsed = match decode_c1c3c2(c) {
@@ -3481,12 +3521,13 @@ pub unsafe extern "C" fn gmcrypto_sm2_decrypt_c1c2c3_legacy(
     out_actual_len: *mut usize,
 ) -> c_int {
     ffi_guard(|| {
-        if key.is_null() {
+        if key.is_null() || raw_ct_len >= SM2_RAW_LEN_LIMIT {
             return GMCRYPTO_ERR;
         }
+        // SAFETY: the caller supplies raw_ct_len readable bytes or a null pointer.
         let c = match unsafe { try_slice(raw_ct, raw_ct_len) } {
-            Some(s) => s,
-            None => return GMCRYPTO_ERR,
+            Some(s) if raw_sm2_fits_der(s) => s,
+            _ => return GMCRYPTO_ERR,
         };
         let parsed = match decode_c1c2c3_legacy(c) {
             Some(ct) => ct,

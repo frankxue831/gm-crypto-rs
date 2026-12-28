@@ -73,15 +73,15 @@ pub fn sbox_x4_scalar(input: &[u8; 4]) -> [u8; 4] {
 #[inline]
 #[allow(clippy::trivially_copy_pass_by_ref)]
 pub fn sbox_x4(input: &[u8; 4]) -> [u8; 4] {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     {
-        // SAFETY: NEON is a baseline architectural feature on
-        // `aarch64`. `sbox_x4_neon` stages a fixed-size array and
-        // returns a fixed-size array — no raw pointers cross the
-        // unsafe boundary.
+        // SAFETY: `target_feature = "neon"` is enabled for this build
+        // (softfloat / `-neon` aarch64 targets fall back to scalar below).
+        // `sbox_x4_neon` stages a fixed-size array and returns a fixed-size
+        // array — no raw pointers cross the unsafe boundary.
         unsafe { sbox_x4_neon(input) }
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
     {
         #[cfg(all(target_arch = "x86_64", gmcrypto_simd_gfni))]
         {
@@ -99,7 +99,7 @@ pub fn sbox_x4(input: &[u8; 4]) -> [u8; 4] {
 
 /// Stage four S-box bytes into the first four lanes of an x16
 /// buffer. Remaining lanes are public zeros.
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[inline]
 fn stage_x16(input: [u8; 4]) -> [u8; 16] {
     let mut staged = [0u8; 16];
@@ -107,7 +107,7 @@ fn stage_x16(input: [u8; 4]) -> [u8; 16] {
     staged
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 fn first_four(out: [u8; 16]) -> [u8; 4] {
     let mut result = [0u8; 4];
     result.copy_from_slice(&out[..4]);
@@ -118,8 +118,8 @@ fn first_four(out: [u8; 16]) -> [u8; 4] {
 ///
 /// # Safety
 ///
-/// Caller must be running on `aarch64` (NEON is baseline).
-#[cfg(target_arch = "aarch64")]
+/// Caller must be running on `aarch64` with NEON enabled.
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[allow(unsafe_op_in_unsafe_fn)]
 #[allow(clippy::trivially_copy_pass_by_ref)]
 pub unsafe fn sbox_x4_neon(input: &[u8; 4]) -> [u8; 4] {

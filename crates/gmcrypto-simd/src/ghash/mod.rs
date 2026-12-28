@@ -39,7 +39,7 @@ pub mod software;
 #[cfg(target_arch = "x86_64")]
 pub mod clmul;
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 pub mod pmull;
 
 pub use software::ghash_mul_software;
@@ -47,7 +47,7 @@ pub use software::ghash_mul_software;
 #[cfg(target_arch = "x86_64")]
 pub use clmul::ghash_mul_clmul;
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 pub use pmull::ghash_mul_pmull;
 
 /// GHASH multiplication: `H · X mod (x^128 + x^7 + x^2 + x + 1)`.
@@ -69,13 +69,14 @@ pub fn ghash_mul(h: &[u8; 16], x: &[u8; 16]) -> [u8; 16] {
             return unsafe { clmul::ghash_mul_clmul(h, x) };
         }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
         if crate::detect::has_pmull() {
-            // SAFETY: `has_pmull()` returned `true`, so the running
-            // aarch64 CPU exposes the ARMv8.0 Crypto Extensions
-            // PMULL64 instruction that `ghash_mul_pmull` invokes via
-            // `core::arch::aarch64::vmull_p64`.
+            // SAFETY: `has_pmull()` returned `true` on little-endian aarch64,
+            // so the running CPU exposes the ARMv8.0 Crypto Extensions PMULL64
+            // instruction that `ghash_mul_pmull` invokes via
+            // `core::arch::aarch64::vmull_p64` (big-endian `aarch64_be` falls
+            // back to `software::ghash_mul_software` below).
             return unsafe { pmull::ghash_mul_pmull(h, x) };
         }
     }

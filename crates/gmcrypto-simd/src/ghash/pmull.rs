@@ -18,7 +18,7 @@
 //! aarch64 server / mobile chips). Runtime detection lives in
 //! [`crate::detect::has_pmull`].
 
-#![cfg(target_arch = "aarch64")]
+#![cfg(all(target_arch = "aarch64", target_endian = "little"))]
 
 use core::arch::aarch64::{
     veorq_u8, vld1q_u8, vmull_p64, vreinterpretq_u8_p128, vreinterpretq_u64_u8, vst1q_u8,

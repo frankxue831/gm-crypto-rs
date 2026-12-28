@@ -111,7 +111,7 @@ fn dispatch_sequential_fill_sweep() {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[test]
 fn neon_lane_position_sweep() {
     use gmcrypto_simd::sm4::sbox_x4::sbox_x4_neon;
