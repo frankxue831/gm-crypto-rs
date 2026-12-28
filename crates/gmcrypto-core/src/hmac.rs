@@ -114,7 +114,7 @@ pub fn hmac_sm3(key: &[u8], message: &[u8]) -> [u8; DIGEST_SIZE] {
     let mut inner = Sm3::new();
     inner.update(&ipad_key);
     inner.update(message);
-    let inner_digest = inner.finalize();
+    let mut inner_digest = inner.finalize();
 
     // Outer hash: SM3(K' XOR opad || inner_digest).
     let mut outer = Sm3::new();
@@ -122,13 +122,11 @@ pub fn hmac_sm3(key: &[u8], message: &[u8]) -> [u8; DIGEST_SIZE] {
     outer.update(&inner_digest);
     let result = outer.finalize();
 
-    // Wipe key-derived intermediates. The MAC `result` is the public
-    // output; the inner_digest is also a function of (key, message)
-    // but its information content is captured by `result` and the
-    // public outer-hash structure.
+    // Wipe key-derived intermediates. The MAC `result` is the public output.
     k_prime.zeroize();
     ipad_key.zeroize();
     opad_key.zeroize();
+    inner_digest.zeroize();
 
     result
 }
@@ -223,9 +221,10 @@ impl HmacSm3 {
     /// public output.
     #[must_use]
     pub fn finalize(self) -> [u8; DIGEST_SIZE] {
-        let inner_digest = self.inner.finalize();
+        let mut inner_digest = self.inner.finalize();
         let mut outer = self.outer;
         outer.update(&inner_digest);
+        inner_digest.zeroize();
         outer.finalize()
     }
 

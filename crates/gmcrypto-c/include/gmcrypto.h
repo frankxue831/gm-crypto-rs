@@ -875,9 +875,11 @@ int gmcrypto_sm4_ctr_cipher_update(gmcrypto_sm4_ctr_cipher_t *cipher,
  void gmcrypto_sm4_ctr_cipher_free(gmcrypto_sm4_ctr_cipher_t *cipher) ;
 
 /*
- SM4-GCM single-shot encrypt. `ct_out` receives `pt_len` bytes (via
- the capacity/actual-len convention); `tag_out` receives exactly 16
- bytes. Returns [`GMCRYPTO_OK`] / [`GMCRYPTO_ERR`].
+ SM4-GCM single-shot encrypt. `nonce_len` must be non-zero (12 bytes
+ canonical; empty nonces return [`GMCRYPTO_ERR`] per NIST SP 800-38D
+ §5.2.1.1). `ct_out` receives `pt_len` bytes (via the capacity/actual-len
+ convention); `tag_out` receives exactly 16 bytes. Returns [`GMCRYPTO_OK`] /
+ [`GMCRYPTO_ERR`].
  */
 
 int gmcrypto_sm4_gcm_encrypt(const uint8_t *key,
@@ -894,9 +896,10 @@ int gmcrypto_sm4_gcm_encrypt(const uint8_t *key,
 ;
 
 /*
- SM4-GCM single-shot decrypt with a 16-byte tag. `pt_out` receives
- `ct_len` bytes. Returns [`GMCRYPTO_OK`] only if the tag verifies;
- [`GMCRYPTO_ERR`] on any failure (single failure mode).
+ SM4-GCM single-shot decrypt with a 16-byte tag. `nonce_len` must be
+ non-zero (NIST SP 800-38D §5.2.1.1); `pt_out` receives `ct_len` bytes.
+ Returns [`GMCRYPTO_OK`] only if the tag verifies; [`GMCRYPTO_ERR`] on any
+ failure (single failure mode).
  */
 
 int gmcrypto_sm4_gcm_decrypt(const uint8_t *key,
@@ -913,9 +916,10 @@ int gmcrypto_sm4_gcm_decrypt(const uint8_t *key,
 ;
 
 /*
- SM4-GCM encrypt with a truncated tag. `tag_len` must be in
+ SM4-GCM encrypt with a truncated tag. `nonce_len` must be non-zero
+ (NIST SP 800-38D §5.2.1.1); `tag_len` must be in
  `{4, 8, 12, 13, 14, 15, 16}`; `tag_out` receives `tag_len` bytes.
- Invalid `tag_len` → [`GMCRYPTO_ERR`].
+ Invalid `nonce_len` or `tag_len` → [`GMCRYPTO_ERR`].
  */
 
 int gmcrypto_sm4_gcm_encrypt_with_tag_len(const uint8_t *key,
@@ -933,9 +937,10 @@ int gmcrypto_sm4_gcm_encrypt_with_tag_len(const uint8_t *key,
 ;
 
 /*
- SM4-GCM decrypt with a truncated tag. `tag` is `tag_len` bytes;
- `tag_len` must be in `{4, 8, 12, 13, 14, 15, 16}`. `pt_out`
- receives `ct_len` bytes. [`GMCRYPTO_ERR`] on any failure.
+ SM4-GCM decrypt with a truncated tag. `nonce_len` must be non-zero
+ (NIST SP 800-38D §5.2.1.1); `tag` is `tag_len` bytes; `tag_len` must be in
+ `{4, 8, 12, 13, 14, 15, 16}`. `pt_out` receives `ct_len` bytes.
+ [`GMCRYPTO_ERR`] on any failure.
  */
 
 int gmcrypto_sm4_gcm_decrypt_with_tag_len(const uint8_t *key,
@@ -1076,12 +1081,12 @@ int gmcrypto_sm4_xts_decrypt_sectors(const uint8_t *key,
 
 /*
  Construct a streaming SM4-GCM encryptor. `key` is exactly 16 bytes;
- `nonce` is `nonce_len` bytes (12 = canonical; other lengths invoke
- the extra GHASH J0-derivation per NIST SP 800-38D §8.2.2); `aad` is
- the full associated data (the message header, supplied up-front).
- Returns NULL on invalid pointer/length input. **Nonce uniqueness is
- the caller's responsibility** — reusing `(key, nonce)` is
- catastrophic for GCM.
+ `nonce` is `nonce_len` bytes with `nonce_len > 0` (12 = canonical; other
+ non-empty lengths invoke the extra GHASH J0-derivation per NIST SP 800-38D
+ §8.2.2; empty nonces return `NULL` per §5.2.1.1); `aad` is the full
+ associated data (the message header, supplied up-front). Returns NULL on
+ invalid pointer/length input. **Nonce uniqueness is the caller's
+ responsibility** — reusing `(key, nonce)` is catastrophic for GCM.
  */
 
 gmcrypto_sm4_gcm_encryptor_t *gmcrypto_sm4_gcm_encryptor_new(const uint8_t *key,
@@ -1098,9 +1103,10 @@ gmcrypto_sm4_gcm_encryptor_t *gmcrypto_sm4_gcm_encryptor_new(const uint8_t *key,
  capacity returns [`GMCRYPTO_ERR`] (and the required length is written
  to `*out_actual_len`), and the encryptor state is left mid-stream
  (the chunk's ciphertext is lost — size the buffer correctly).
- Returns [`GMCRYPTO_ERR`] once the cumulative plaintext would exceed
- the GCM ceiling (`2^36 − 32` bytes); the encryptor is poisoned and
- all later calls also return [`GMCRYPTO_ERR`].
+ Returns [`GMCRYPTO_ERR`] (writing `0` to `*out_actual_len`) once the
+ cumulative plaintext would exceed the GCM ceiling (`2^36 − 32` bytes);
+ the encryptor is poisoned and all later `_update` and `_finalize*` calls
+ also return [`GMCRYPTO_ERR`].
  */
 
 int gmcrypto_sm4_gcm_encryptor_update(gmcrypto_sm4_gcm_encryptor_t *enc,
@@ -1115,15 +1121,18 @@ int gmcrypto_sm4_gcm_encryptor_update(gmcrypto_sm4_gcm_encryptor_t *enc,
  Finish and emit the full 16-byte tag. **Consumes the encryptor —
  the handle is freed by this call** (even on error); do NOT call
  [`gmcrypto_sm4_gcm_encryptor_free`] on it afterwards. `tag_out`
- must be valid for exactly 16 bytes.
+ must be valid for exactly 16 bytes. Returns [`GMCRYPTO_ERR`] if the
+ encryptor was poisoned by a prior length-ceiling overflow.
  */
  int gmcrypto_sm4_gcm_encryptor_finalize(gmcrypto_sm4_gcm_encryptor_t *enc, uint8_t *tag_out) ;
 
 /*
  Finish and emit a truncated tag of `tag_len` bytes (`MSB_t` per NIST
  SP 800-38D §5.2.1.2). `tag_len` must be in `{4, 8, 12, 13, 14, 15,
- 16}` (else [`GMCRYPTO_ERR`]). **Consumes the encryptor — the handle
- is freed by this call** (even on error); do NOT call
+ 16}` (else [`GMCRYPTO_ERR`]). Returns [`GMCRYPTO_ERR`] (with
+ `*out_actual_len = 0`) if the encryptor was poisoned by a prior
+ length-ceiling overflow or `tag_len` is invalid. **Consumes the encryptor —
+ the handle is freed by this call** (even on error); do NOT call
  [`gmcrypto_sm4_gcm_encryptor_free`] afterwards.
  */
 
@@ -1143,7 +1152,8 @@ int gmcrypto_sm4_gcm_encryptor_finalize_with_tag_len(gmcrypto_sm4_gcm_encryptor_
 
 /*
  Construct a streaming SM4-GCM decryptor. Same parameter contract as
- [`gmcrypto_sm4_gcm_encryptor_new`]. Returns NULL on invalid input.
+ [`gmcrypto_sm4_gcm_encryptor_new`] (`nonce_len` must be non-zero).
+ Returns NULL on invalid input.
  */
 
 gmcrypto_sm4_gcm_decryptor_t *gmcrypto_sm4_gcm_decryptor_new(const uint8_t *key,

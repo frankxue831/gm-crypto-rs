@@ -219,9 +219,10 @@ impl Drop for EphScalar {
 /// computation and the failure surfaces only at the public `Result`
 /// boundary, mirroring `sign.rs`'s masked posture. RNG failure (a
 /// public condition) → `Failed`.
-fn sample_ephemeral<R: TryCryptoRng>(rng: &mut R) -> Result<(Fn, [u8; 65])> {
+fn sample_ephemeral<R: TryCryptoRng>(rng: &mut R) -> Result<(EphScalar, [u8; 65])> {
     let (r, sample_ok) = sample_nonzero_scalar(rng).ok_or(Error::Failed)?;
-    let r_point = mul_g(&r);
+    let r_eph = EphScalar(r);
+    let r_point = mul_g(&r_eph.0);
     let (x, y) = r_point.to_affine().ok_or(Error::Failed)?;
     let mut sec1 = [0u8; 65];
     sec1[0] = 0x04;
@@ -230,7 +231,7 @@ fn sample_ephemeral<R: TryCryptoRng>(rng: &mut R) -> Result<(Fn, [u8; 65])> {
     if !bool::from(sample_ok) {
         return Err(Error::Failed);
     }
-    Ok((r, sec1))
+    Ok((r_eph, sec1))
 }
 
 /// Initiator after `R_A` has been produced; awaiting the responder's
@@ -254,12 +255,12 @@ impl Sm2KxInitiator {
         self,
         rng: &mut R,
     ) -> Result<(Sm2KxEphemeralPoint, Sm2KxInitiatorWaiting)> {
-        let (r, r_bytes) = sample_ephemeral(rng)?;
+        let (r_eph, r_bytes) = sample_ephemeral(rng)?;
         Ok((
             Sm2KxEphemeralPoint(r_bytes),
             Sm2KxInitiatorWaiting {
                 inner: self,
-                r_eph: EphScalar(r),
+                r_eph,
                 r_point_bytes: r_bytes,
             },
         ))
@@ -412,8 +413,8 @@ fn shared_secret(
     xr.zeroize();
 
     let (mut xu, mut yu) = u.to_affine().ok_or(Error::Failed)?; // None == U = O
-    let xu_b = crate::u256_to_be32(&xu.retrieve());
-    let yu_b = crate::u256_to_be32(&yu.retrieve());
+    let mut xu_b = crate::u256_to_be32(&xu.retrieve());
+    let mut yu_b = crate::u256_to_be32(&yu.retrieve());
     xu.zeroize();
     yu.zeroize();
 
@@ -431,6 +432,8 @@ fn shared_secret(
         allzero &= b.ct_eq(&0u8);
     }
     if bool::from(allzero) {
+        xu_b.zeroize();
+        yu_b.zeroize();
         return Err(Error::Failed);
     }
     Ok((key, xu_b, yu_b))
@@ -557,8 +560,7 @@ impl Sm2KxResponder {
         r_a: &Sm2KxEphemeralPoint,
         rng: &mut R,
     ) -> Result<(Sm2KxEphemeralPoint, Sm2KxConfirm, Sm2KxResponderWaiting)> {
-        let (r, rb_bytes) = sample_ephemeral(rng)?;
-        let r_eph = EphScalar(r);
+        let (r_eph, rb_bytes) = sample_ephemeral(rng)?;
         let mut local_x = [0u8; 32];
         local_x.copy_from_slice(&rb_bytes[1..33]);
         let (key, mut xu_b, mut yu_b) = shared_secret(
@@ -612,8 +614,7 @@ impl Sm2KxResponder {
         r_a: &Sm2KxEphemeralPoint,
         rng: &mut R,
     ) -> Result<(Sm2KxEphemeralPoint, Sm2SharedKey)> {
-        let (r, rb_bytes) = sample_ephemeral(rng)?;
-        let r_eph = EphScalar(r);
+        let (r_eph, rb_bytes) = sample_ephemeral(rng)?;
         let mut local_x = [0u8; 32];
         local_x.copy_from_slice(&rb_bytes[1..33]);
         let (key, mut xu_b, mut yu_b) = shared_secret(
