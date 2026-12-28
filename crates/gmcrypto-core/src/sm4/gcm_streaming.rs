@@ -149,6 +149,7 @@ fn gctr_block(cipher: &Sm4Cipher, icb: &[u8; BLOCK_SIZE], s: &[u8; BLOCK_SIZE], 
     for (i, o) in out.iter_mut().enumerate() {
         *o = s[i] ^ ks[i];
     }
+    ks.zeroize();
 }
 
 /// Shared GCM setup for both streaming directions: build the cipher,
@@ -172,6 +173,7 @@ fn init_gcm(
     let aad_len = u64::try_from(aad.len()).unwrap_or(u64::MAX);
 
     let mut ghash = GhashAcc::new(&h);
+    h.zeroize();
     ghash.update(aad);
     ghash.pad_to_block(); // close the AAD domain
 
@@ -210,8 +212,18 @@ impl Sm4GcmEncryptor {
     ///
     /// See [`super::mode_gcm`]'s docstring for the nonce-uniqueness
     /// contract — it applies identically here.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `nonce` is empty (NIST SP 800-38D §5.2.1.1 requires a
+    /// non-empty IV; an empty nonce yields `J0 = 0^128` and would expose
+    /// `H = E_K(0^128)` as the tag for empty AAD/plaintext).
     #[must_use]
     pub fn new(key: &[u8; KEY_SIZE], nonce: &[u8], aad: &[u8]) -> Self {
+        assert!(
+            !nonce.is_empty(),
+            "SM4-GCM nonce must be non-empty (NIST SP 800-38D §5.2.1.1)"
+        );
         let (cipher, j0, ghash, aad_len) = init_gcm(key, nonce, aad);
         Self {
             cipher,
@@ -301,9 +313,10 @@ impl Sm4GcmEncryptor {
     /// Finish and emit the full 128-bit tag.
     #[must_use]
     pub fn finalize(mut self) -> [u8; TAG_SIZE] {
-        let s = self.ghash.finish_with_lengths(self.aad_len, self.ct_len);
+        let mut s = self.ghash.finish_with_lengths(self.aad_len, self.ct_len);
         let mut tag = [0u8; TAG_SIZE];
         gctr_block(&self.cipher, &self.j0, &s, &mut tag);
+        s.zeroize();
         tag
     }
 
@@ -311,8 +324,10 @@ impl Sm4GcmEncryptor {
     /// (`MSB_t(full_tag)` per NIST SP 800-38D §5.2.1.2).
     #[must_use]
     pub fn finalize_with_tag_len(self, tag_len: GcmTagLen) -> Vec<u8> {
-        let full = self.finalize();
-        full[..tag_len.as_usize()].to_vec()
+        let mut full = self.finalize();
+        let tag = full[..tag_len.as_usize()].to_vec();
+        full.zeroize();
+        tag
     }
 }
 
@@ -340,8 +355,26 @@ pub struct Sm4GcmDecryptor {
 
 impl Sm4GcmDecryptor {
     /// Construct from key, nonce, and the full AAD.
+    ///
+    /// Per NIST SP 800-38D §5.2.1.1, an empty nonce is invalid: construction
+    /// succeeds without panicking (preserving `SemVer` parity with
+    /// [`super::mode_gcm::decrypt`]), latches the decryptor into a permanently
+    /// rejected state without deriving `H` or `J0`, and
+    /// [`finalize_verify`](Self::finalize_verify) unconditionally returns
+    /// `None`.
     #[must_use]
     pub fn new(key: &[u8; KEY_SIZE], nonce: &[u8], aad: &[u8]) -> Self {
+        if nonce.is_empty() {
+            let zero = [0u8; BLOCK_SIZE];
+            return Self {
+                cipher: Sm4Cipher::new(&[0u8; KEY_SIZE]),
+                j0: zero,
+                ghash: GhashAcc::new(&zero),
+                ct_buf: Vec::new(),
+                aad_len: 0,
+                overflowed: true,
+            };
+        }
         let (cipher, j0, ghash, aad_len) = init_gcm(key, nonce, aad);
         Self {
             cipher,
@@ -391,14 +424,18 @@ impl Sm4GcmDecryptor {
         }
         let _ = GcmTagLen::new(tag.len())?;
         let ct_len = u64::try_from(self.ct_buf.len()).ok()?;
-        let s = self.ghash.finish_with_lengths(self.aad_len, ct_len);
+        let mut s = self.ghash.finish_with_lengths(self.aad_len, ct_len);
         let mut expected_full = [0u8; TAG_SIZE];
         gctr_block(&self.cipher, &self.j0, &s, &mut expected_full);
 
         // `tag.len()` is a public quantity, so slicing the recomputed
         // tag is not a secret-dependent index; `ct_eq` keeps the byte
-        // comparison constant-time.
-        if expected_full[..tag.len()].ct_eq(tag).unwrap_u8() != 1 {
+        // comparison constant-time. Wipe secret-derived intermediates
+        // before branching on the verdict.
+        let tag_ok = expected_full[..tag.len()].ct_eq(tag);
+        s.zeroize();
+        expected_full.zeroize();
+        if !bool::from(tag_ok) {
             return None;
         }
 
@@ -672,6 +709,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "non-empty")]
+    fn encryptor_rejects_empty_nonce() {
+        let _ = Sm4GcmEncryptor::new(&KEY, &[], b"aad");
+    }
+
+    #[test]
+    fn decryptor_rejects_empty_nonce() {
+        let cipher = Sm4Cipher::new(&KEY);
+        let mut h = [0u8; BLOCK_SIZE];
+        cipher.encrypt_block(&mut h);
+
+        let mut dec = Sm4GcmDecryptor::new(&KEY, &[], &[]);
+        dec.update(&[]);
+        assert!(dec.finalize_verify(&h).is_none());
+
+        let mut dec2 = Sm4GcmDecryptor::new(&KEY, &[], b"aad");
+        dec2.update(b"ciphertext");
+        assert!(dec2.finalize_verify(&h).is_none());
     }
 
     #[test]
