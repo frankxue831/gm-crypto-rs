@@ -287,10 +287,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The same surfaces are reachable from C through `gmcrypto-c`; ten shipped
+The same surfaces are reachable from C through `gmcrypto-c`; eleven shipped
 [examples](crates/gmcrypto-c/examples/) — SM2 signing, streaming GCM,
 single-shot and length-committed streaming CCM, XTS sectors, key exchange,
-X.509, a TLCP handshake and pair verification — are syntax-checked in CI against
+X.509, PKCS#10 CSRs, a TLCP handshake and pair verification — are syntax-checked in CI against
 the committed header (`cc -std=c11 -Wall -Wextra -Werror -fsyntax-only`). CI does
 not link or run them; the
 [link recipe](crates/gmcrypto-c/README.md#linking-against-c) builds and runs one.

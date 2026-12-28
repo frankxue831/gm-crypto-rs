@@ -27,6 +27,7 @@ on:
       - 'fuzz/**'
       - 'crates/gmcrypto-core/**'
       - 'crates/gmcrypto-simd/**'
+      - 'crates/gmcrypto-c/**'
       - 'Cargo.toml'
       - '.github/workflows/fuzz-build.yml'
   push:
@@ -35,6 +36,7 @@ on:
       - 'fuzz/**'
       - 'crates/gmcrypto-core/**'
       - 'crates/gmcrypto-simd/**'
+      - 'crates/gmcrypto-c/**'
       - 'Cargo.toml'
       - '.github/workflows/fuzz-build.yml'
   workflow_dispatch:
@@ -105,7 +107,7 @@ jobs:
 
       # The whole point: every fuzz target must COMPILE. Build-only — no run.
       # Run from the repo root (the dir containing fuzz/); `cargo fuzz build`
-      # builds all 18 [[bin]] targets declared in fuzz/Cargo.toml.
+      # builds all 36 [[bin]] targets declared in fuzz/Cargo.toml.
       - name: Build all fuzz targets
         run: cargo +nightly fuzz build
 

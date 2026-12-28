@@ -22,11 +22,13 @@
 //!     responder `respond`/`finish` including the consume-on-success and
 //!     spent-handle-on-failed-respond paths (the second respond after a
 //!     failure is ASSERTED to fail);
-//!   * op 8 (v1.4) drives the X.509 certificate surface: attacker bytes →
-//!     `_from_der`; on a successful parse, every copy-out accessor (adequate
-//!     AND undersized buffers), the validity times, the self-issued
-//!     out-param, the subject-key handle (freed), and both verifies against
-//!     the fixed static pubkey; then the certificate handle is freed.
+//!   * op 8 (v1.4 / v1.21) drives the X.509 certificate and PKCS#10 CSR
+//!     surfaces: attacker bytes → certificate `_from_der` (all copy-out
+//!     accessors, times, self-issued, subject key, verifies) AND CSR
+//!     `_from_der` / `_from_pem` (all copy-out accessors, key_usage, subject
+//!     key, verifies) plus `gmcrypto_x509_csr_builder_*` construction + signing;
+//!   * op 9 (v1.9) drives X.509 chain + TLCP certificate-pair verification;
+//!   * op 10 (v1.9) drives TLCP CBC/GCM record deprotect.
 //!
 //! It does NOT probe documented-UB contract *violations* (e.g. double-free, or
 //! passing a non-null but too-small fixed-size buffer) — those are caller UB by
@@ -65,11 +67,14 @@ unsafe extern "C" fn fixed_fill_rng(
     buf: *mut u8,
     buf_len: usize,
 ) -> core::ffi::c_int {
-    if buf.is_null() && buf_len > 0 {
+    if buf_len == 0 {
+        return 0;
+    }
+    if buf.is_null() {
         return -1;
     }
-    // SAFETY: `buf` is valid for `buf_len` bytes per the callback contract
-    // (the shim always passes a real slice).
+    // SAFETY: `buf` is non-null and valid for `buf_len` bytes per the callback
+    // contract (the shim always passes a real slice).
     unsafe { std::slice::from_raw_parts_mut(buf, buf_len) }.fill(0x5A);
     0
 }
@@ -227,8 +232,9 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
 
-            // (2) SM2 public-key parse from a 65-byte SEC1 point, then export
-            //     round-trip. Bytes are arbitrary (most are invalid points).
+            // (2) SM2 public-key parse from 65-byte uncompressed and 33-byte
+            //     compressed SEC1 points, then export round-trip. Bytes are
+            //     arbitrary (most are invalid points).
             2 => {
                 let mut sec1 = [0u8; GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE];
                 let n = body.len().min(sec1.len());
@@ -236,8 +242,39 @@ fuzz_target!(|data: &[u8]| {
                 let pk = gmcrypto_sm2_pubkey_new(sec1.as_ptr());
                 if !pk.is_null() {
                     let mut out = [0u8; GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE];
-                    let _ = gmcrypto_sm2_pubkey_to_sec1_uncompressed(pk, out.as_mut_ptr());
+                    assert_eq!(
+                        gmcrypto_sm2_pubkey_to_sec1_uncompressed(pk, out.as_mut_ptr()),
+                        GMCRYPTO_OK
+                    );
+                    let mut comp = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
+                    assert_eq!(
+                        gmcrypto_sm2_pubkey_to_sec1_compressed(pk, comp.as_mut_ptr()),
+                        GMCRYPTO_OK
+                    );
+                    let pk2 = gmcrypto_sm2_pubkey_from_sec1_compressed(comp.as_ptr());
+                    assert!(!pk2.is_null());
+                    let mut out2 = [0u8; GMCRYPTO_SM2_SEC1_UNCOMPRESSED_SIZE];
+                    assert_eq!(
+                        gmcrypto_sm2_pubkey_to_sec1_uncompressed(pk2, out2.as_mut_ptr()),
+                        GMCRYPTO_OK
+                    );
+                    assert_eq!(out, out2);
+                    gmcrypto_sm2_pubkey_free(pk2);
                     gmcrypto_sm2_pubkey_free(pk);
+                }
+
+                let mut comp_in = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
+                let m = body.len().min(comp_in.len());
+                comp_in[..m].copy_from_slice(&body[..m]);
+                let pk_c = gmcrypto_sm2_pubkey_from_sec1_compressed(comp_in.as_ptr());
+                if !pk_c.is_null() {
+                    let mut comp_rt = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
+                    assert_eq!(
+                        gmcrypto_sm2_pubkey_to_sec1_compressed(pk_c, comp_rt.as_mut_ptr()),
+                        GMCRYPTO_OK
+                    );
+                    assert_eq!(comp_rt, comp_in);
+                    gmcrypto_sm2_pubkey_free(pk_c);
                 }
             }
 
@@ -339,7 +376,7 @@ fuzz_target!(|data: &[u8]| {
             //     GMCRYPTO_ERR rather than dereference or panic across FFI.
             5 => {
                 let mut digest = [0u8; GMCRYPTO_SM3_DIGEST_SIZE];
-                let mut out = [0u8; 32];
+                let mut out = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
                 let mut out_len = 0usize;
                 assert_eq!(
                     gmcrypto_sm3_hash(ptr::null(), 1, digest.as_mut_ptr()),
@@ -451,6 +488,106 @@ fuzz_target!(|data: &[u8]| {
                     GMCRYPTO_ERR
                 );
                 gmcrypto_sm4_ctr_cipher_free(ptr::null_mut());
+                // v1.21 compressed SEC1 + PKCS#10 CSR NULL-pointer guards.
+                assert!(gmcrypto_sm2_pubkey_from_sec1_compressed(ptr::null()).is_null());
+                assert_eq!(
+                    gmcrypto_sm2_pubkey_to_sec1_compressed(ptr::null(), out.as_mut_ptr()),
+                    GMCRYPTO_ERR
+                );
+                assert!(gmcrypto_x509_csr_from_der(ptr::null(), 1).is_null());
+                assert!(gmcrypto_x509_csr_from_pem(ptr::null(), 1).is_null());
+                gmcrypto_x509_csr_free(ptr::null_mut());
+                assert_eq!(
+                    gmcrypto_x509_csr_to_der(
+                        ptr::null(),
+                        out.as_mut_ptr(),
+                        out.len(),
+                        &mut out_len
+                    ),
+                    GMCRYPTO_ERR
+                );
+                assert_eq!(
+                    gmcrypto_x509_csr_to_pem(
+                        ptr::null(),
+                        out.as_mut_ptr(),
+                        out.len(),
+                        &mut out_len
+                    ),
+                    GMCRYPTO_ERR
+                );
+                assert_eq!(
+                    gmcrypto_x509_csr_verify_signature(ptr::null()),
+                    GMCRYPTO_ERR
+                );
+                assert_eq!(
+                    gmcrypto_x509_csr_verify_signature_with_id(ptr::null(), ptr::null(), 0),
+                    GMCRYPTO_ERR
+                );
+                assert!(gmcrypto_x509_csr_subject_public_key(ptr::null()).is_null());
+                let (mut ku_present, mut ku_bits) = (0, 0u16);
+                assert_eq!(
+                    gmcrypto_x509_csr_key_usage(ptr::null(), &mut ku_present, &mut ku_bits),
+                    GMCRYPTO_ERR
+                );
+                assert!(gmcrypto_x509_csr_builder_new_from_subject_raw(ptr::null(), 1).is_null());
+                gmcrypto_x509_csr_builder_free(ptr::null_mut());
+                assert_eq!(
+                    gmcrypto_x509_csr_builder_set_subject_attr(
+                        ptr::null_mut(),
+                        GMCRYPTO_X509_SUBJECT_COMMON_NAME,
+                        body.as_ptr(),
+                        body.len(),
+                    ),
+                    GMCRYPTO_ERR
+                );
+                assert_eq!(
+                    gmcrypto_x509_csr_builder_set_key_usage(
+                        ptr::null_mut(),
+                        GMCRYPTO_X509_KEY_USAGE_DIGITAL_SIGNATURE,
+                        1,
+                    ),
+                    GMCRYPTO_ERR
+                );
+                assert_eq!(
+                    gmcrypto_x509_csr_builder_add_san_dns(
+                        ptr::null_mut(),
+                        body.as_ptr(),
+                        body.len(),
+                    ),
+                    GMCRYPTO_ERR
+                );
+                assert_eq!(
+                    gmcrypto_x509_csr_builder_add_san_ip(
+                        ptr::null_mut(),
+                        body.as_ptr(),
+                        body.len(),
+                    ),
+                    GMCRYPTO_ERR
+                );
+                assert!(gmcrypto_x509_csr_builder_sign(ptr::null(), ptr::null()).is_null());
+                assert!(gmcrypto_x509_csr_builder_sign_with_id(
+                    ptr::null(),
+                    ptr::null(),
+                    ptr::null(),
+                    0,
+                )
+                .is_null());
+                assert!(gmcrypto_x509_csr_builder_sign_with_rng(
+                    ptr::null(),
+                    ptr::null(),
+                    Some(fixed_fill_rng),
+                    ptr::null_mut(),
+                )
+                .is_null());
+                assert!(gmcrypto_x509_csr_builder_sign_with_id_and_rng(
+                    ptr::null(),
+                    ptr::null(),
+                    ptr::null(),
+                    0,
+                    Some(fixed_fill_rng),
+                    ptr::null_mut(),
+                )
+                .is_null());
             }
 
             // (7) SM2 key exchange (v1.2): fixed static keys + fixed 0x5A
@@ -605,6 +742,119 @@ fuzz_target!(|data: &[u8]| {
                         gmcrypto_sm2_pubkey_free(pk);
                     }
                     gmcrypto_x509_certificate_free(cert);
+                }
+
+                // v1.21 PKCS#10 CSR DER/PEM parse + accessors + verify + builder.
+                for csr in [
+                    gmcrypto_x509_csr_from_der(body.as_ptr(), body.len()),
+                    gmcrypto_x509_csr_from_pem(body.as_ptr(), body.len()),
+                ] {
+                    if !csr.is_null() {
+                        let mut out = vec![0u8; body.len().saturating_mul(2).max(256)];
+                        let mut tiny = [0u8; 1];
+                        let mut out_len = 0usize;
+                        let csr_accessors: [unsafe extern "C" fn(
+                            *const gmcrypto_x509_csr_t,
+                            *mut u8,
+                            usize,
+                            *mut usize,
+                        )
+                            -> core::ffi::c_int; 7] = [
+                            gmcrypto_x509_csr_to_der,
+                            gmcrypto_x509_csr_to_pem,
+                            gmcrypto_x509_csr_cri_raw,
+                            gmcrypto_x509_csr_subject_raw,
+                            gmcrypto_x509_csr_attributes_raw,
+                            gmcrypto_x509_csr_extension_request_raw,
+                            gmcrypto_x509_csr_signature_raw,
+                        ];
+                        for f in csr_accessors {
+                            let _ = f(csr, out.as_mut_ptr(), out.len(), &mut out_len);
+                            let _ = f(csr, tiny.as_mut_ptr(), tiny.len(), &mut out_len);
+                        }
+                        let (mut ku_present, mut ku_bits) = (0, 0u16);
+                        assert_eq!(
+                            gmcrypto_x509_csr_key_usage(csr, &mut ku_present, &mut ku_bits),
+                            GMCRYPTO_OK
+                        );
+                        let sub_pk = gmcrypto_x509_csr_subject_public_key(csr);
+                        assert!(!sub_pk.is_null());
+                        gmcrypto_sm2_pubkey_free(sub_pk);
+                        let _ = gmcrypto_x509_csr_verify_signature(csr);
+                        let id_len = body.len().min(16);
+                        let _ =
+                            gmcrypto_x509_csr_verify_signature_with_id(csr, body.as_ptr(), id_len);
+                        let _ = gmcrypto_x509_csr_verify_signature_with_id(csr, ptr::null(), 0);
+                        gmcrypto_x509_csr_free(csr);
+                    }
+                }
+
+                // Builder surface with attacker-controlled subject/extensions + deterministic RNG.
+                let sk = gmcrypto_sm2_privkey_new(FIXED_D.as_ptr());
+                if !sk.is_null() {
+                    let b = gmcrypto_x509_csr_builder_new();
+                    if !b.is_null() {
+                        if let Some((&first, tail)) = body.split_first() {
+                            let attr_id = u32::from(first % 8);
+                            let _ = gmcrypto_x509_csr_builder_set_subject_attr(
+                                b,
+                                attr_id,
+                                tail.as_ptr(),
+                                tail.len().min(64),
+                            );
+                            let ku_bits = u16::from(first) | ((u16::from(first & 3)) << 8);
+                            let _ = gmcrypto_x509_csr_builder_set_key_usage(
+                                b,
+                                ku_bits,
+                                core::ffi::c_int::from(first & 1),
+                            );
+                            let _ = gmcrypto_x509_csr_builder_add_san_dns(
+                                b,
+                                tail.as_ptr(),
+                                tail.len().min(64),
+                            );
+                            let ip_len = tail.len().min(16);
+                            let _ = gmcrypto_x509_csr_builder_add_san_ip(b, tail.as_ptr(), ip_len);
+                        }
+                        let id_len = body.len().min(16);
+                        let built = gmcrypto_x509_csr_builder_sign_with_id_and_rng(
+                            b,
+                            sk,
+                            body.as_ptr(),
+                            id_len,
+                            Some(fixed_fill_rng),
+                            ptr::null_mut(),
+                        );
+                        if !built.is_null() {
+                            assert_eq!(
+                                gmcrypto_x509_csr_verify_signature_with_id(
+                                    built,
+                                    body.as_ptr(),
+                                    id_len,
+                                ),
+                                GMCRYPTO_OK
+                            );
+                            gmcrypto_x509_csr_free(built);
+                        }
+                        gmcrypto_x509_csr_builder_free(b);
+                    }
+
+                    let raw_b =
+                        gmcrypto_x509_csr_builder_new_from_subject_raw(body.as_ptr(), body.len());
+                    if !raw_b.is_null() {
+                        let built = gmcrypto_x509_csr_builder_sign_with_rng(
+                            raw_b,
+                            sk,
+                            Some(fixed_fill_rng),
+                            ptr::null_mut(),
+                        );
+                        if !built.is_null() {
+                            assert_eq!(gmcrypto_x509_csr_verify_signature(built), GMCRYPTO_OK);
+                            gmcrypto_x509_csr_free(built);
+                        }
+                        gmcrypto_x509_csr_builder_free(raw_b);
+                    }
+                    gmcrypto_sm2_privkey_free(sk);
                 }
             }
 

@@ -52,8 +52,8 @@ no feature flags are needed.
 | SM4-CTR single-shot & streaming (128-bit BE counter mod `2^128`; confidentiality only; v1.19) | `gmcrypto_sm4_ctr_{encrypt,decrypt}` / `gmcrypto_sm4_ctr_cipher_{new,update,free}` | — |
 | SM4-GCM / SM4-CCM AEAD (single-shot + streaming SM4-GCM + length-committed streaming SM4-CCM encryptor / incremental-input buffered decryptor, v1.13) | `gmcrypto_sm4_gcm_*` / `gmcrypto_sm4_ccm_*` | [`examples/sm4_gcm_streaming.c`](examples/sm4_gcm_streaming.c), [`examples/sm4_ccm.c`](examples/sm4_ccm.c), [`examples/sm4_ccm_streaming.c`](examples/sm4_ccm_streaming.c) |
 | SM4-XTS tweakable disk/sector mode (GB/T 17964-2021): single-shot + in-place multi-sector | `gmcrypto_sm4_xts_{encrypt,decrypt}` / `gmcrypto_sm4_xts_{encrypt,decrypt}_sectors` | [`examples/sm4_xts_sector.c`](examples/sm4_xts_sector.c), [`examples/sm4_xts_multisector.c`](examples/sm4_xts_multisector.c) |
-| SM2 key exchange (GM/T 0003.3) with key confirmation (v1.2): two opaque role handles; `_confirm`/`_finish` consume + free; `_with_rng` variants for caller-supplied randomness | `gmcrypto_sm2_kx_initiator_{new,new_with_rng,confirm,free}` / `gmcrypto_sm2_kx_responder_{new,respond,respond_with_rng,finish,free}` | [`examples/sm2_key_exchange.c`](examples/sm2_key_exchange.c) |
-| X.509-with-SM2 leaf certificate parse + signature verify (v1.4): one immutable opaque handle; the parse layer itself makes **no trust decisions** (no clock comparison, no extension interpretation, no revocation) | `gmcrypto_x509_certificate_{from_der, free, verify_signature, verify_signature_with_id, tbs_raw, serial_raw, issuer_raw, subject_raw, extensions_raw, not_before, not_after, is_self_issued, subject_public_key}` + `gmcrypto_x509_time_t` | [`examples/x509_verify.c`](examples/x509_verify.c) |
+| SM2 key exchange (GM/T 0003.3) with key confirmation (v1.2) and unconfirmed TLCP ECDHE completers (v1.9): two opaque role handles with [consuming operations](#handle-ownership) and `_with_rng` variants for caller-supplied randomness | `gmcrypto_sm2_kx_initiator_{new,new_with_rng,confirm,derive_unconfirmed,free}` / `gmcrypto_sm2_kx_responder_{new,respond,respond_with_rng,finish,respond_unconfirmed,respond_unconfirmed_with_rng,free}` | [`examples/sm2_key_exchange.c`](examples/sm2_key_exchange.c), [`examples/tlcp_handshake.c`](examples/tlcp_handshake.c) |
+| X.509-with-SM2 leaf certificate parse + signature verify (v1.4 / v1.8): one immutable opaque handle; the parse layer itself makes **no trust decisions** (no clock comparison, no revocation) | `gmcrypto_x509_certificate_{from_der, free, verify_signature, verify_signature_with_id, tbs_raw, serial_raw, issuer_raw, subject_raw, extensions_raw, key_usage, basic_constraints, not_before, not_after, is_self_issued, subject_public_key}` + `gmcrypto_x509_time_t` | [`examples/x509_verify.c`](examples/x509_verify.c) |
 | Certificate-chain verification (v1.8): one linear, leaf-first chain against caller-supplied anchors, optional validity window. **Structural trust only** — never endpoint authentication | `gmcrypto_x509_verify_chain` + `GMCRYPTO_X509_MAX_CHAIN_DEPTH` | [`examples/tlcp_verify_pair.c`](examples/tlcp_verify_pair.c) |
 | TLCP (GB/T 38636-2020) key schedule (v1.9): `P_SM3` PRF outputs — master secret, key block, Finished `verify_data` | `gmcrypto_tlcp_derive_master_secret` / `gmcrypto_tlcp_derive_key_block` / `gmcrypto_tlcp_finished_verify_data` | [`examples/tlcp_handshake.c`](examples/tlcp_handshake.c) |
 | TLCP record protection (v1.9): SM4-CBC (Lucky13-hardened deprotect) and SM4-GCM, behind opaque per-direction key handles | `gmcrypto_tlcp_record_keys_{cbc,gcm}_{new,free}` / `gmcrypto_tlcp_protect_cbc{,_with_rng}` / `gmcrypto_tlcp_protect_gcm` / `gmcrypto_tlcp_deprotect_{cbc,gcm}` + `GMCRYPTO_TLCP_{CBC,GCM}_KEY_BLOCK_LEN` | [`examples/tlcp_handshake.c`](examples/tlcp_handshake.c) |
@@ -91,11 +91,13 @@ parameter, because that length is secret; the CBC path's inner HMAC is
 length-independent by construction (`ct_tlcp_cbc_deprotect` gates it). Record
 key handles are per-direction and freed by the caller.
 
-**Chain and pair verification** are **structural** trust only. A `1` from
-`gmcrypto_x509_verify_chain` or `gmcrypto_tlcp_verify_pair` means the chain
-links to an anchor you supplied — it does **not** mean the certificate belongs
-to the endpoint you dialed. Binding an identity to a peer is the caller's
-decision, permanently.
+**Chain and pair verification** are **structural** trust only.
+`gmcrypto_x509_verify_chain` and `gmcrypto_tlcp_verify_pair` return
+`GMCRYPTO_OK` on valid arguments and write the verdict to `*out_verified` (`1`
+for verified, `0` for rejected; `GMCRYPTO_ERR` on NULL/invalid arguments). A
+`1` in `*out_verified` means the chain links to an anchor you supplied — it
+does **not** mean the certificate belongs to the endpoint you dialed. Binding
+an identity to a peer is the caller's decision, permanently.
 
 ```bash
 cargo build -p gmcrypto-c --release   # the complete ABI — no feature flags
@@ -205,9 +207,22 @@ required length, `out_ptr` unmodified.
 
 ## Handle ownership
 
-Opaque handles (`gmcrypto_sm2_privkey_t*`, etc.) are heap-allocated
-via `Box::into_raw`. Pair every `_new` with exactly one `_free`.
-`_free(NULL)` is a no-op (mirrors C's `free()`).
+Release every owned handle exactly once. Call the matching `_free` for
+keys, builders and other live handles, including streams you abort.
+`_free(NULL)` is a no-op. Signing a CSR borrows the builder and returns a
+separately owned CSR.
+
+The following calls consume and free their handle even on error. Clear
+the pointer after the call and never pass it to `_free` again.
+
+- `_finalize`, `_finalize_with_tag_len`, `_finalize_verify` and
+  `gmcrypto_hmac_sm3_verify`
+- SM2 key exchange `_confirm`, `_finish`, `_derive_unconfirmed` and
+  `_respond_unconfirmed`
+
+`gmcrypto_sm2_kx_responder_respond_unconfirmed_with_rng` consumes the
+responder only when the callback pointer is non-null. If the callback
+pointer is null, the caller still owns the responder.
 
 Private-key handles inherit `ZeroizeOnDrop` from gmcrypto-core; the
 inner scalar / round keys are zeroized before the heap slot is

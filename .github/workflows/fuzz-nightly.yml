@@ -208,7 +208,7 @@ jobs:
   # FUZZ_SIMD_TARGETS and built with the fuzz crate's `simd` feature. A
   # SEPARATE job, parallel to `fuzz`, for two reasons: (1) features are
   # additive, so folding the flag into the main sweep would stop fuzzing
-  # the portable S-box that the default build ships; (2) seventeen extra
+  # the portable S-box that the default build ships; (2) nineteen extra
   # targets at the default budget would push the main job past its
   # timeout. Same preflights, same crash semantics, own artifact name.
   fuzz-simd:

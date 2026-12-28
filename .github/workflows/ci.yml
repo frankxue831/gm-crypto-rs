@@ -159,6 +159,8 @@ jobs:
         run: cargo test -p gmcrypto-core --features sm4-aead
       - name: cargo test --features sm4-aead,sm4-bitsliced-simd
         run: cargo test -p gmcrypto-core --features sm4-aead,sm4-bitsliced-simd
+      - name: cargo test --features sm4-xts
+        run: cargo test -p gmcrypto-core --features sm4-xts
       # Issue #163 follow-up (L0 evidence) — the GB/T 32907 A.1 million-round
       # KAT is `#[ignore]`d in the default sweep (debug-build cost). Under
       # `sm4-bitsliced-simd` on this AArch64 host, serial `tau` takes the
@@ -181,6 +183,10 @@ jobs:
       # (tlcp_key_schedule_kat) is cfg-gated on the feature.
       - name: cargo test --features tlcp
         run: cargo test -p gmcrypto-core --features tlcp
+      # v1.8 — TLCP double-certificate pair verification (`tlcp::chain` and
+      # `tlcp_chain_kat`) requires both `tlcp` and `x509`.
+      - name: cargo test --features tlcp,x509
+        run: cargo test -p gmcrypto-core --features tlcp,x509
       # v1.11 — RustCrypto `aead` 0.6 trait fit. This leg is not optional
       # bookkeeping: `tests/rustcrypto_aead_traits.rs` is a
       # `required-features`-gated [[test]] target, so a plain
@@ -198,7 +204,9 @@ jobs:
       - name: cargo clippy --features sm4-bitsliced-simd
         run: cargo clippy -p gmcrypto-core --features sm4-bitsliced-simd --all-targets -- -D warnings
       - name: cargo clippy --features sm4-aead (full matrix)
-        run: cargo clippy -p gmcrypto-core --features sm4-aead,sm4-bitsliced-simd,digest-traits,cipher-traits,crypto-bigint-scalar,sm2-key-exchange,x509,tlcp,aead-traits --all-targets -- -D warnings
+        run: cargo clippy -p gmcrypto-core --features sm4-aead,sm4-xts,sm4-bitsliced-simd,digest-traits,cipher-traits,crypto-bigint-scalar,sm2-key-exchange,x509,tlcp,aead-traits --all-targets -- -D warnings
+      - name: cargo clippy --features sm4-xts
+        run: cargo clippy -p gmcrypto-core --features sm4-xts --all-targets -- -D warnings
       - name: cargo clippy --features crypto-bigint-scalar
         run: cargo clippy -p gmcrypto-core --features crypto-bigint-scalar --all-targets -- -D warnings
       - name: cargo clippy --features sm2-key-exchange
@@ -207,6 +215,8 @@ jobs:
         run: cargo clippy -p gmcrypto-core --features x509 --all-targets -- -D warnings
       - name: cargo clippy --features tlcp
         run: cargo clippy -p gmcrypto-core --features tlcp --all-targets -- -D warnings
+      - name: cargo clippy --features tlcp,x509
+        run: cargo clippy -p gmcrypto-core --features tlcp,x509 --all-targets -- -D warnings
       - name: cargo clippy --features aead-traits
         run: cargo clippy -p gmcrypto-core --features aead-traits --all-targets -- -D warnings
 

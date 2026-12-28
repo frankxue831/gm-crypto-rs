@@ -483,7 +483,7 @@ def audit(ci: str, gitleaks: str, dudect_pr: str, dudect_nightly: str, timing: s
         "nightly dudect": job(dudect_nightly, "full"),
     }
     reviewed_job_fingerprints = {
-        "build": "340d3054519b2405e0edc5559c9c2cc422e98f3f550678f41d178bbffd6975be",
+        "build": "3481af584a63d7ee0e9663291b0fec8494e1d356616280304822ef30becc3701",
         "cabi": "e69eb1793f1e14937539ae746b682e408d14695dea07b66b24d6356bb7f20f82",
         "GmSSL": "cd446f97d0cda9b1ac4809344e36fa21e146d4f4b4687c86bae21164e1f5a8c5",
         "cargo-deny": "49166a885bcc9ca595b8f69bae732f84344df5e30a34993c696747b9304c2dce",
