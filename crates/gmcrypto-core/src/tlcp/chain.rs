@@ -16,7 +16,8 @@
 //! enables both — the `sm2-key-exchange` / GCM-record "enable both"
 //! precedent).
 
-use crate::x509::{Certificate, KeyUsage, X509Time, verify_chain_refs};
+use crate::x509::{Certificate, X509Time, verify_chain_refs};
+use subtle::ConstantTimeEq;
 
 /// Verify a TLCP server's [signature, encryption] certificate pair.
 ///
@@ -27,11 +28,13 @@ use crate::x509::{Certificate, KeyUsage, X509Time, verify_chain_refs};
 ///
 /// Returns `true` iff BOTH chains verify ([`crate::x509::verify_chain`]), the sign leaf
 /// asserts `digitalSignature`, the enc leaf asserts `keyEncipherment` or
-/// `keyAgreement`, each leaf's `basicConstraints` is absent or decodes
-/// successfully with `cA = FALSE`, and the two leaves share one
-/// identity: a non-empty byte-equal `subject`, a byte-equal `issuer` Name,
-/// and — to pin the issuer *key*, not just its Name (W2 review S1) — the
-/// **same issuing chain** (equal length, byte-equal `tbs` from index 1 up).
+/// `keyAgreement`, neither leaf asserts `keyCertSign`, the two leaves carry
+/// distinct public keys (GB/T 38636 sign/enc key separation), each leaf's
+/// `basicConstraints` is absent or decodes successfully with `cA = FALSE`,
+/// and the two leaves share one identity: a non-empty byte-equal `subject`,
+/// a byte-equal `issuer` Name, and the **same issuing CA** (equal-length
+/// chains with byte-equal `tbs` from index 1 up, or a single shared anchor
+/// signing both leaves when both chains have length 1).
 ///
 /// **⚠ NOT endpoint authentication** — see the module docs. *Whose* identity
 /// the pair carries is the caller's decision.
@@ -64,17 +67,26 @@ pub fn verify_pair_refs(
     let (Some(&s), Some(&e)) = (sign_chain.first(), enc_chain.first()) else {
         return false;
     };
-    // Role keyUsage — keyUsage MUST be present (`None` ⇒ reject for the role).
-    if !s.key_usage().is_some_and(KeyUsage::digital_signature) {
+    // Role keyUsage — keyUsage MUST be present (`None` ⇒ reject for the role)
+    // and neither leaf may assert `keyCertSign`.
+    let Some(s_ku) = s.key_usage() else {
+        return false;
+    };
+    if !s_ku.digital_signature() || s_ku.key_cert_sign() {
         return false;
     }
-    if !e
-        .key_usage()
-        .is_some_and(|k| k.key_encipherment() || k.key_agreement())
-    {
+    let Some(e_ku) = e.key_usage() else {
+        return false;
+    };
+    if !(e_ku.key_encipherment() || e_ku.key_agreement()) || e_ku.key_cert_sign() {
         return false;
     }
     if !s.basic_constraints_allow_leaf() || !e.basic_constraints_allow_leaf() {
+        return false;
+    }
+    // GB/T 38636 double-certificate separation: sign and enc leaves MUST use
+    // distinct public keys.
+    if bool::from(s.subject_public_key().ct_eq(&e.subject_public_key())) {
         return false;
     }
     // Pair binding: non-empty + equal subject + equal issuer Name.
@@ -86,8 +98,7 @@ pub fn verify_pair_refs(
     }
     // S1 (W2 review): equal issuer Name does not pin the issuer KEY — require
     // the two legs to present the same issuing chain (byte-equal `tbs` from
-    // index 1 up), pinning both leaves to one actual CA cert. Vacuous when
-    // both legs are length-1 (the documented same-DN-anchor residual).
+    // index 1 up), pinning both leaves to one actual CA cert.
     if sign_chain.len() != enc_chain.len()
         || sign_chain[1..]
             .iter()
@@ -96,8 +107,24 @@ pub fn verify_pair_refs(
     {
         return false;
     }
-    verify_chain_refs(sign_chain, anchors, at_time)
-        && verify_chain_refs(enc_chain, anchors, at_time)
+    if !verify_chain_refs(sign_chain, anchors, at_time)
+        || !verify_chain_refs(enc_chain, anchors, at_time)
+    {
+        return false;
+    }
+    // When both legs are length-1 (leaves directly issued by a trust anchor),
+    // the intermediate-chain `tbs` loop above is vacuous; require a single
+    // anchor certificate in `anchors` (within `at_time`) to verify BOTH leaves
+    // so two same-DN anchors with different keys cannot be mixed across a pair.
+    if sign_chain.len() == 1 {
+        return anchors.iter().any(|a| {
+            a.subject_raw() == s.issuer_raw()
+                && at_time.is_none_or(|t| a.not_before() <= t && t <= a.not_after())
+                && s.verify_signature(&a.subject_public_key())
+                && e.verify_signature(&a.subject_public_key())
+        });
+    }
+    true
 }
 
 #[cfg(test)]
@@ -268,5 +295,48 @@ mod tests {
             &[root],
             None
         ));
+    }
+
+    #[test]
+    fn identical_sign_and_enc_leaf_keys_rejected() {
+        let s = setup();
+        let shared = key(5).public_key();
+        let sign = cert(&s.ik, &s.cn, &s.sn, &shared, &ku_ext(&[0], true));
+        let enc = cert(&s.ik, &s.cn, &s.sn, &shared, &ku_ext(&[2], true));
+        assert!(!verify_pair(
+            &[sign, s.int_a],
+            &[enc, s.int_b],
+            &[s.root],
+            None
+        ));
+    }
+
+    #[test]
+    fn leaf_with_key_cert_sign_rejected() {
+        // sign leaf asserts digitalSignature + keyCertSign.
+        assert_pair(setup(), &ku_ext(&[0, 5], true), &ku_ext(&[2], true), false);
+        // enc leaf asserts keyEncipherment + keyCertSign.
+        assert_pair(setup(), &ku_ext(&[0], true), &ku_ext(&[2, 5], true), false);
+    }
+
+    #[test]
+    fn length_one_cross_anchor_same_dn_rejected_while_shared_anchor_accepted() {
+        let (rk_a, rk_b) = (key(1), key(9));
+        let (rn, sn) = (name(b"shared-root-dn"), name(b"server"));
+        let ca_exts = [ku_ext(&[5], true), bc_ext(true, None, true)].concat();
+        let anchors = [
+            cert(&rk_b, &rn, &rn, &rk_b.public_key(), &ca_exts),
+            cert(&rk_a, &rn, &rn, &rk_a.public_key(), &ca_exts),
+        ];
+
+        // Pair signed by TWO different same-DN anchors → rejected.
+        let sign_mixed = cert(&rk_a, &rn, &sn, &key(3).public_key(), &ku_ext(&[0], true));
+        let enc_mixed = cert(&rk_b, &rn, &sn, &key(4).public_key(), &ku_ext(&[2], true));
+        assert!(!verify_pair(&[sign_mixed], &[enc_mixed], &anchors, None));
+
+        // Pair signed by the SAME anchor (even when a second same-DN anchor is in the set) → accepted.
+        let sign_shared = cert(&rk_a, &rn, &sn, &key(3).public_key(), &ku_ext(&[0], true));
+        let enc_shared = cert(&rk_a, &rn, &sn, &key(4).public_key(), &ku_ext(&[2], true));
+        assert!(verify_pair(&[sign_shared], &[enc_shared], &anchors, None));
     }
 }

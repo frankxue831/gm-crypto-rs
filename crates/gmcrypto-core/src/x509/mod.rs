@@ -74,6 +74,7 @@ pub mod csr;
 use crate::asn1::oid;
 use crate::asn1::reader;
 use crate::sm2::{DEFAULT_SIGNER_ID, Sm2PublicKey, verify_with_id};
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 const TAG_UTC_TIME: u8 = 0x17;
@@ -229,15 +230,39 @@ fn next_extension(exts: &[u8]) -> Option<ParsedExt<'_>> {
 
 /// Shape-check the `[3]` extensions content ONE level deep, with ZERO
 /// interpretation (design §5.9): `Extensions ::= SEQUENCE SIZE(1..) OF
-/// Extension`. extnID values and `critical` flags are never evaluated.
+/// Extension`. Rejects duplicate `extnID` OIDs (RFC 5280 §4.2); `extnValue`
+/// payloads and `critical` flags are never evaluated.
 fn check_extensions_shape(content: &[u8]) -> Option<()> {
     let (seq, rest) = reader::read_sequence(content)?;
     if !rest.is_empty() || seq.is_empty() {
         return None;
     }
+    let mut seen = BTreeSet::new();
     let mut exts = seq;
     while !exts.is_empty() {
-        exts = next_extension(exts)?.rest;
+        let ext = next_extension(exts)?;
+        if !seen.insert(ext.oid) {
+            return None;
+        }
+        exts = ext.rest;
+    }
+    Some(())
+}
+
+/// Validate the body of an `IMPLICIT BIT STRING` (used for optional
+/// `issuerUniqueID` `[1]` and `subjectUniqueID` `[2]` per RFC 5280 §4.1).
+/// Enforces the same X.690 §8.6.2.3 / §11.2.1 rules as [`reader::read_bit_string`].
+fn check_implicit_bit_string(value: &[u8]) -> Option<()> {
+    let (&unused, bit_bytes) = value.split_first()?;
+    if unused > 7 {
+        return None;
+    }
+    if bit_bytes.is_empty() {
+        if unused != 0 {
+            return None;
+        }
+    } else if unused > 0 && (bit_bytes[bit_bytes.len() - 1] & ((1u8 << unused) - 1)) != 0 {
+        return None;
     }
     Some(())
 }
@@ -312,11 +337,15 @@ impl KeyUsage {
     }
 
     /// Parse the DER `BIT STRING` (the `extnValue` content of a `keyUsage`
-    /// extension). `None` on malformed input (including illegal non-zero
-    /// unused padding bits per ITU-T X.690 §11.2.1).
+    /// extension). `None` on malformed input, including illegal non-zero
+    /// unused padding bits (ITU-T X.690 §11.2.1), undefined bits beyond
+    /// bit 8, or an empty / all-zero bitfield (RFC 5280 §4.2.1.3).
     fn parse(bit_string_tlv: &[u8]) -> Option<Self> {
         let (unused, value, rest) = reader::read_bit_string(bit_string_tlv)?;
-        if !rest.is_empty() {
+        if !rest.is_empty() || value.len() > 2 {
+            return None;
+        }
+        if value.len() == 2 && (value[1] & 0x7F) != 0 {
             return None;
         }
         let bit_len = value.len().checked_mul(8)? - usize::from(unused);
@@ -329,6 +358,9 @@ impl KeyUsage {
                     bits |= 1 << i;
                 }
             }
+        }
+        if bits == 0 {
+            return None;
         }
         Some(Self { bits })
     }
@@ -418,6 +450,10 @@ impl BasicConstraints {
         let path_len = if after.is_empty() {
             None
         } else {
+            // RFC 5280 §4.2.1.9: pathLenConstraint is only meaningful when cA=TRUE.
+            if !is_ca {
+                return None;
+            }
             let (int, r) = reader::read_integer(after)?;
             if !r.is_empty() || int.len() > 4 {
                 return None;
@@ -434,9 +470,9 @@ impl BasicConstraints {
 
 /// Find the extension with `extn_id` in the `Extensions` SEQUENCE TLV,
 /// returning its `extnValue` content. `None` if absent. The blob was
-/// already shape-checked by [`Certificate::from_der`]; this re-walk is
-/// defensive (returns `None` on any malformed element). Returns the FIRST
-/// match (RFC 5280 forbids duplicate extensions; `from_der` does not dedup).
+/// already shape-checked (including duplicate-OID rejection) by
+/// [`check_extensions_shape`]; this re-walk is defensive (returns `None` on
+/// any malformed element).
 fn find_extension<'a>(ext_tlv: &'a [u8], extn_id: &[u8]) -> Option<&'a [u8]> {
     let (seq, _) = reader::read_sequence(ext_tlv)?;
     let mut exts = seq;
@@ -450,21 +486,32 @@ fn find_extension<'a>(ext_tlv: &'a [u8], extn_id: &[u8]) -> Option<&'a [u8]> {
     None
 }
 
-/// `true` iff any extension is `critical` AND its `extnID` is not in `known`
-/// (RFC 5280 §4.2 — refuse a critical constraint we do not process; scope
-/// Q8.7b). Fail-closed on malformed input is not needed (`from_der` already
-/// shape-checked) but the walk is defensive.
+/// `true` iff any extension is `critical` AND either its `extnID` is not in
+/// `known` or its recognized `extnValue` fails to parse (RFC 5280 §4.2 —
+/// refuse any critical constraint we cannot process; scope Q8.7b).
+/// Fail-closed (`true`) on any malformed container.
 fn has_unknown_critical(ext_tlv: &[u8], known: &[&[u8]]) -> bool {
-    let Some((seq, _)) = reader::read_sequence(ext_tlv) else {
-        return false;
+    let Some((seq, rest)) = reader::read_sequence(ext_tlv) else {
+        return true;
     };
+    if !rest.is_empty() {
+        return true;
+    }
     let mut exts = seq;
     while !exts.is_empty() {
         let Some(ext) = next_extension(exts) else {
-            return false;
-        };
-        if ext.critical && !known.contains(&ext.oid) {
             return true;
+        };
+        if ext.critical {
+            if !known.contains(&ext.oid) {
+                return true;
+            }
+            if ext.oid == oid::KEY_USAGE && KeyUsage::parse(ext.value).is_none() {
+                return true;
+            }
+            if ext.oid == oid::BASIC_CONSTRAINTS && BasicConstraints::parse(ext.value).is_none() {
+                return true;
+            }
         }
         exts = ext.rest;
     }
@@ -557,14 +604,21 @@ impl Certificate {
         let subject_key = crate::spki::decode(spki_span)?;
         let cur = after_spki;
 
-        // optional issuerUniqueID [1] / subjectUniqueID [2] — skipped.
-        let cur = match reader::read_context_tagged_implicit(cur, 1) {
-            Some((_, r)) => r,
-            None => cur,
+        // optional issuerUniqueID [1] / subjectUniqueID [2] — IMPLICIT BIT
+        // STRING per RFC 5280 §4.1; validate BIT STRING framing when present.
+        let cur = if cur.first() == Some(&(0x80 | 1)) {
+            let (body, r) = reader::read_context_tagged_implicit(cur, 1)?;
+            check_implicit_bit_string(body)?;
+            r
+        } else {
+            cur
         };
-        let cur = match reader::read_context_tagged_implicit(cur, 2) {
-            Some((_, r)) => r,
-            None => cur,
+        let cur = if cur.first() == Some(&(0x80 | 2)) {
+            let (body, r) = reader::read_context_tagged_implicit(cur, 2)?;
+            check_implicit_bit_string(body)?;
+            r
+        } else {
+            cur
         };
 
         // optional extensions [3] — shape-checked one level deep, kept raw,
@@ -732,6 +786,12 @@ impl Certificate {
         BasicConstraints::parse(value).is_some_and(|bc| !bc.is_ca)
     }
 
+    /// Whether the `issuer` Name is empty (a `SEQUENCE` with no content).
+    /// Fail-closed: a decode failure counts as empty.
+    fn issuer_is_empty(&self) -> bool {
+        reader::read_sequence(&self.issuer).is_none_or(|(content, _)| content.is_empty())
+    }
+
     /// Whether the `subject` Name is empty (a `SEQUENCE` with no content).
     ///
     /// `pub(crate)` for `tlcp::chain`'s pair-binding check (gated on its sole
@@ -818,6 +878,9 @@ pub fn verify_chain_refs(
         return false;
     }
     for &cert in chain {
+        if cert.issuer_is_empty() {
+            return false;
+        }
         if cert
             .extensions
             .as_deref()
@@ -1033,6 +1096,93 @@ mod v1_8_tests {
         assert!(KeyUsage::parse(&[0x03, 0x02, 0x05, 0xA1]).is_none());
         assert!(KeyUsage::parse(&[0x03, 0x03, 0x07, 0x80, 0x01]).is_none());
         assert!(KeyUsage::parse(&[0x03, 0x01, 0x01]).is_none());
+        // RFC 5280 §4.2.1.3: empty / all-zero bitfield and undefined bits (>= 9) rejected.
+        assert!(KeyUsage::parse(&[0x03, 0x01, 0x00]).is_none());
+        assert!(KeyUsage::parse(&[0x03, 0x02, 0x07, 0x00]).is_none());
+        assert!(KeyUsage::parse(&[0x03, 0x02, 0x00, 0x00]).is_none());
+        assert!(KeyUsage::parse(&[0x03, 0x03, 0x06, 0x80, 0x40]).is_none()); // bit 9
+        assert!(KeyUsage::parse(&[0x03, 0x03, 0x00, 0x80, 0x01]).is_none()); // bit 15
+        assert!(KeyUsage::parse(&[0x03, 0x04, 0x00, 0x80, 0x00, 0x00]).is_none()); // >2 bytes
+    }
+
+    #[test]
+    fn critical_malformed_known_extensions_on_leaf_rejected_by_verify_chain() {
+        let (rk, ik, lk) = (key(14), key(15), key(16));
+        let (rn, in_, ln) = (name(b"root-ck"), name(b"int-ck"), name(b"leaf-ck"));
+        let ca_exts = [ku_ext(&[5], true), bc_ext(true, None, true)].concat();
+        let root = cert(&rk, &rn, &rn, &rk.public_key(), &ca_exts);
+        let int = cert(&rk, &rn, &in_, &ik.public_key(), &ca_exts);
+
+        // Leaf with critical malformed keyUsage (illegal non-zero padding).
+        let bad_ku = raw_ext(oid::KEY_USAGE, true, &[0x03, 0x02, 0x07, 0xFF]);
+        let leaf_bad_ku = cert(&ik, &in_, &ln, &lk.public_key(), &bad_ku);
+        assert!(!verify_chain(&[leaf_bad_ku, int], &[root], None));
+
+        // Leaf with critical malformed basicConstraints (cA=FALSE with pathLenConstraint).
+        let root2 = cert(&rk, &rn, &rn, &rk.public_key(), &ca_exts);
+        let int2 = cert(&rk, &rn, &in_, &ik.public_key(), &ca_exts);
+        let bad_bc = [ku_ext(&[0], true), bc_ext(false, Some(0), true)].concat();
+        let leaf_bad_bc = cert(&ik, &in_, &ln, &lk.public_key(), &bad_bc);
+        assert!(leaf_bad_bc.basic_constraints().is_none());
+        assert!(!verify_chain(&[leaf_bad_bc, int2], &[root2], None));
+
+        // Non-critical malformed basicConstraints is tolerated by verify_chain
+        // (though tlcp::chain::verify_pair still rejects it on TLCP leaves).
+        let root3 = cert(&rk, &rn, &rn, &rk.public_key(), &ca_exts);
+        let int3 = cert(&rk, &rn, &in_, &ik.public_key(), &ca_exts);
+        let noncrit_bad_bc = [ku_ext(&[0], true), bc_ext(false, Some(0), false)].concat();
+        let leaf_noncrit = cert(&ik, &in_, &ln, &lk.public_key(), &noncrit_bad_bc);
+        assert!(verify_chain(&[leaf_noncrit, int3], &[root3], None));
+    }
+
+    #[test]
+    fn empty_issuer_rejected_by_verify_chain() {
+        let sk = key(17);
+        let empty = name(b"");
+        let leaf = cert(&sk, &empty, &empty, &sk.public_key(), &ku_ext(&[0], true));
+        let anchor = cert(&sk, &empty, &empty, &sk.public_key(), &ku_ext(&[0], true));
+        assert!(!verify_chain(&[leaf], &[anchor], None));
+    }
+
+    #[test]
+    fn unique_id_implicit_bit_string_validated() {
+        let sk = key(18);
+        let sn = name(b"uid-cert");
+        let algid = der(0x30, &der(0x06, oid::SM2_SIGN_WITH_SM3));
+        let make_cert_with_uid = |uid_tlv: &[u8]| -> Vec<u8> {
+            let mut tbs_body = der(0xA0, &der(0x02, &[0x02]));
+            tbs_body.extend_from_slice(&der(0x02, &[0x01]));
+            tbs_body.extend_from_slice(&algid);
+            tbs_body.extend_from_slice(&sn);
+            tbs_body.extend_from_slice(&der(
+                0x30,
+                &[der(0x17, b"260101000000Z"), der(0x17, b"270101000000Z")].concat(),
+            ));
+            tbs_body.extend_from_slice(&sn);
+            tbs_body.extend_from_slice(&crate::spki::encode(&sk.public_key()));
+            tbs_body.extend_from_slice(uid_tlv);
+            let tbs = der(0x30, &tbs_body);
+            let sig =
+                crate::sm2::sign_with_id(&sk, DEFAULT_SIGNER_ID, &tbs, &mut getrandom::SysRng)
+                    .expect("sign");
+            let mut sig_bs = alloc::vec![0u8];
+            sig_bs.extend_from_slice(&sig);
+            let mut cert_body = tbs;
+            cert_body.extend_from_slice(&algid);
+            cert_body.extend_from_slice(&der(0x03, &sig_bs));
+            der(0x30, &cert_body)
+        };
+
+        // Valid [1] IMPLICIT BIT STRING (unused=0, 1 byte) and [2] (unused=4, 0xF0).
+        let valid = make_cert_with_uid(&[0x81, 0x02, 0x00, 0xAB, 0x82, 0x02, 0x04, 0xF0]);
+        assert!(Certificate::from_der(&valid).is_some());
+
+        // Malformed [1]: empty content (missing unused-bits octet), unused > 7, non-zero padding.
+        assert!(Certificate::from_der(&make_cert_with_uid(&[0x81, 0x00])).is_none());
+        assert!(Certificate::from_der(&make_cert_with_uid(&[0x81, 0x02, 0x08, 0x00])).is_none());
+        assert!(Certificate::from_der(&make_cert_with_uid(&[0x81, 0x02, 0x04, 0xFF])).is_none());
+        // Malformed [2]: non-zero unused bits on empty bit string.
+        assert!(Certificate::from_der(&make_cert_with_uid(&[0x82, 0x01, 0x01])).is_none());
     }
 
     #[test]
@@ -1069,6 +1219,8 @@ mod v1_8_tests {
         assert!(ca_pl.is_ca && ca_pl.path_len == Some(0));
         let empty = BasicConstraints::parse(&[0x30, 0x00]).unwrap();
         assert!(!empty.is_ca && empty.path_len.is_none());
+        // RFC 5280 §4.2.1.9: pathLenConstraint without cA=TRUE is rejected.
+        assert!(BasicConstraints::parse(&[0x30, 0x03, 0x02, 0x01, 0x00]).is_none());
         // trailing garbage.
         assert!(BasicConstraints::parse(&[0x30, 0x03, 0x01, 0x01, 0xFF, 0x00]).is_none());
     }
@@ -1085,6 +1237,13 @@ mod v1_8_tests {
         assert!(find_extension(&with_crit, oid::BASIC_CONSTRAINTS).is_none());
         assert!(has_unknown_critical(&with_crit, known));
         assert!(!has_unknown_critical(&with_noncrit, known));
+        // Fail-closed on malformed extension containers.
+        assert!(has_unknown_critical(&[], known));
+        assert!(has_unknown_critical(&[0x30, 0x02, 0x04, 0x00], known));
+        // Trailing bytes after Extensions SEQUENCE fail closed.
+        let mut with_trailing = with_noncrit;
+        with_trailing.push(0x00);
+        assert!(has_unknown_critical(&with_trailing, known));
     }
 
     // ---- verify_chain (minted certs) ----
@@ -1415,5 +1574,11 @@ mod tests {
         let mut outer = tlv(0x30, &ok);
         outer.push(0x00);
         assert!(check_extensions_shape(&outer).is_none());
+        // Duplicate extension OIDs rejected (RFC 5280 §4.2).
+        let dup_a = extension(&[0x55, 0x1d, 0x0f], Some(0xFF), &[0x03, 0x02, 0x07, 0x80]);
+        let dup_b = extension(&[0x55, 0x1d, 0x0f], None, &[0x03, 0x02, 0x05, 0xA0]);
+        let mut both_dup = dup_a;
+        both_dup.extend_from_slice(&dup_b);
+        assert!(check_extensions_shape(&tlv(0x30, &both_dup)).is_none());
     }
 }
