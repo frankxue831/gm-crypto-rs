@@ -431,8 +431,8 @@ fn check_tls_padding_ct(body: &[u8]) -> (Choice, usize) {
         bad |= u8::conditional_select(&0u8, &diff, in_pad);
     }
     // pad_region must leave room for the 32-byte MAC: pad_region <= n - 32.
-    // n is bounded by the caller's 2^14 ceiling, so (n - 32) fits u16.
-    let region_ok = !pad_region.ct_gt(&((n - MAC_LEN) as u16));
+    // Compare in u64 so direct callers with arbitrary lengths cannot truncate.
+    let region_ok = !(pad_region as u64).ct_gt(&((n - MAC_LEN) as u64));
     let ok = region_ok & bad.ct_eq(&0u8);
     // plaintext_len = n - 32 - pad_region (only meaningful when ok).
     let raw = (n as u64)
@@ -487,18 +487,22 @@ pub fn protect_cbc<R: TryCryptoRng>(
     let mut h = crate::hmac::HmacSm3::new(&keys.mac_key);
     h.update(&hdr);
     h.update(plaintext);
-    let mac = h.finalize();
+    let mut mac = h.finalize();
 
     // Build the wire record in one buffer — explicit IV (RNG, in the clear) ‖
     // plaintext ‖ MAC ‖ TLS padding — then CBC-encrypt in place over the body
     // (everything after the IV). Single allocation, no second copy.
     let mut iv = [0u8; 16];
-    rng.try_fill_bytes(&mut iv).ok()?;
+    if rng.try_fill_bytes(&mut iv).is_err() {
+        mac.zeroize();
+        return None;
+    }
 
     let mut out = Vec::with_capacity(16 + plaintext.len() + MAC_LEN + 16);
     out.extend_from_slice(&iv);
     out.extend_from_slice(plaintext);
     out.extend_from_slice(&mac);
+    mac.zeroize();
     // TLS padding: padlen+1 bytes each == padlen, filling the body (after the
     // 16-byte IV) to a 16-multiple.
     let padlen = 15 - ((out.len() - 16) % 16);
@@ -554,8 +558,13 @@ pub fn deprotect_cbc(
     if !body_len.is_multiple_of(16) {
         return None;
     }
-    if body_len > MAX_PLAINTEXT + MAC_LEN + 16 {
-        return None; // 2^14 ceiling — bounds n so the u16 casts below are lossless
+    // Legal TLS 1.1 / TLCP CBC padding is 1..=256 bytes (padlen ∈ 0..=255),
+    // so a max-size 2^14 plaintext + 32-byte MAC + up to 256 bytes of padding
+    // spans up to 16_672 bytes (1042 blocks). `eff_len <= body_len - 33 <= 16_639`,
+    // keeping the u16 cast below lossless while `len_ok` enforces
+    // `eff_len <= MAX_PLAINTEXT` in constant time.
+    if body_len > MAX_PLAINTEXT + MAC_LEN + 256 {
+        return None;
     }
 
     let mut iv = [0u8; 16];
@@ -583,21 +592,29 @@ pub fn deprotect_cbc(
     let eff_len =
         u64::conditional_select(&(max_plaintext_len as u64), &(plaintext_len as u64), pad_ok)
             as usize;
-    // eff_len <= max_plaintext_len <= 2^14, so the u16 cast is lossless by the
-    // ceiling guard — no fallible `?` on a secret length.
+    // eff_len <= max_plaintext_len <= 16_639 <= u16::MAX, so the u16 cast is
+    // lossless by the ceiling guard — no fallible `?` on a secret length.
+    // Enforce the 2^14 plaintext ceiling in constant time so a crafted record
+    // with minimal padding cannot return > MAX_PLAINTEXT bytes.
+    let len_ok = !(eff_len as u64).ct_gt(&(MAX_PLAINTEXT as u64));
     let len16 = eff_len as u16;
     let hdr = record_header(seq, content_type, version, len16);
 
     // ---- surface #1: constant-time MAC; surface #3: CT MAC extraction ----
     // The candidate region is the PUBLIC-length prefix; the secret `eff_len`
     // enters `mac_ct` only through constant-time selection.
-    let computed = mac_ct(&keys.mac_key, &hdr, &body[..max_plaintext_len], eff_len);
-    let received = extract_mac_ct(&body, eff_len);
+    let mut computed = mac_ct(&keys.mac_key, &hdr, &body[..max_plaintext_len], eff_len);
+    let mut received = extract_mac_ct(&body, eff_len);
     let mac_ok = computed.ct_eq(&received);
+    computed.zeroize();
+    received.zeroize();
 
     // ---- one final merge ----
-    let valid = pad_ok & mac_ok;
+    let valid = pad_ok & mac_ok & len_ok;
     if bool::from(valid) {
+        // Scrub decrypted MAC and padding bytes in spare Vec capacity before
+        // truncating to the verified plaintext length.
+        body[eff_len..].zeroize();
         body.truncate(eff_len);
         Some(body)
     } else {
@@ -799,9 +816,87 @@ mod tests {
         assert!(deprotect_cbc(&keys, 0, 0x17, TLCP_RECORD_VERSION, &[0u8; 63]).is_none());
         // body not a 16-multiple
         assert!(deprotect_cbc(&keys, 0, 0x17, TLCP_RECORD_VERSION, &[0u8; 16 + 48 + 1]).is_none());
-        // over the 2^14 ceiling
-        let huge = alloc::vec![0u8; 16 + MAX_PLAINTEXT + MAC_LEN + 16 + 16];
+        // over the 2^14 plaintext + 32 MAC + 256 max TLS padding ceiling
+        let huge = alloc::vec![0u8; 16 + MAX_PLAINTEXT + MAC_LEN + 256 + 16];
         assert!(deprotect_cbc(&keys, 0, 0x17, TLCP_RECORD_VERSION, &huge).is_none());
+    }
+
+    /// Build a raw TLCP CBC record with caller-specified `plaintext` and exact
+    /// TLS padding length `pad_bytes` (in `1..=256`; total
+    /// `plaintext.len() + 32 + pad_bytes` must be a multiple of 16). Used to
+    /// test legal multi-block TLS padding (up to 256 bytes) and rejection of
+    /// crafted `> MAX_PLAINTEXT` records.
+    fn craft_cbc_record(
+        keys: &RecordKeysCbc,
+        seq: u64,
+        content_type: u8,
+        version: [u8; 2],
+        plaintext: &[u8],
+        pad_bytes: usize,
+    ) -> Vec<u8> {
+        assert!((1..=256).contains(&pad_bytes));
+        assert_eq!((plaintext.len() + MAC_LEN + pad_bytes) % 16, 0);
+        let hdr = record_header(seq, content_type, version, plaintext.len() as u16);
+        let mut h = crate::hmac::HmacSm3::new(&keys.mac_key);
+        h.update(&hdr);
+        h.update(plaintext);
+        let mac = h.finalize();
+
+        let iv = [0x5Au8; 16];
+        let mut out = Vec::with_capacity(16 + plaintext.len() + MAC_LEN + pad_bytes);
+        out.extend_from_slice(&iv);
+        out.extend_from_slice(plaintext);
+        out.extend_from_slice(&mac);
+        let padbyte = (pad_bytes - 1) as u8;
+        for _ in 0..pad_bytes {
+            out.push(padbyte);
+        }
+
+        let cipher = Sm4Cipher::new(&keys.enc_key);
+        let mut prev = iv;
+        for chunk in out[16..].chunks_exact_mut(16) {
+            let block: &mut [u8; 16] = chunk.try_into().expect("16-byte chunk");
+            for j in 0..16 {
+                block[j] ^= prev[j];
+            }
+            cipher.encrypt_block(block);
+            prev = *block;
+        }
+        out
+    }
+
+    #[test]
+    fn cbc_accepts_legal_multiblock_padding_up_to_256_bytes() {
+        let keys = cbc_keys();
+        let pt: Vec<u8> = (0..MAX_PLAINTEXT)
+            .map(|i| (i as u8).wrapping_mul(11))
+            .collect();
+        for pad_bytes in [16usize, 32, 128, 256] {
+            let rec = craft_cbc_record(&keys, 99, 0x17, TLCP_RECORD_VERSION, &pt, pad_bytes);
+            let got = deprotect_cbc(&keys, 99, 0x17, TLCP_RECORD_VERSION, &rec);
+            assert_eq!(
+                got.as_deref(),
+                Some(&pt[..]),
+                "MAX_PLAINTEXT with {pad_bytes}-byte TLS padding must succeed"
+            );
+        }
+    }
+
+    #[test]
+    fn cbc_rejects_plaintext_exceeding_max_plaintext_even_with_valid_mac() {
+        let keys = cbc_keys();
+        for (pt_len, pad_bytes) in [
+            (MAX_PLAINTEXT + 1, 15usize),
+            (MAX_PLAINTEXT + 15, 1usize),
+            (MAX_PLAINTEXT + 16, 16usize),
+        ] {
+            let pt = alloc::vec![0x42u8; pt_len];
+            let rec = craft_cbc_record(&keys, 7, 0x17, TLCP_RECORD_VERSION, &pt, pad_bytes);
+            assert!(
+                deprotect_cbc(&keys, 7, 0x17, TLCP_RECORD_VERSION, &rec).is_none(),
+                "over-ceiling plaintext len={pt_len} with pad={pad_bytes} must reject"
+            );
+        }
     }
 
     #[test]

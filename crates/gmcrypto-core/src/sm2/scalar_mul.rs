@@ -13,6 +13,7 @@ use crate::sm2::curve::Fn;
 use crate::sm2::point::ProjectivePoint;
 use crypto_bigint::{Limb, U256};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
+use zeroize::Zeroize;
 
 /// Variable-base scalar multiplication k·P.
 ///
@@ -37,7 +38,9 @@ pub fn mul_var(k: &Fn, p: &ProjectivePoint) -> ProjectivePoint {
 
     // Window 0 is bit 256 alone (nibble value 1): acc = P. Then read the
     // remaining 256 bits of the lifted scalar as 64 nibbles, MSB-first.
-    let k_be = lift_scalar(k).to_be_bytes();
+    let mut lifted = lift_scalar(k);
+    let mut k_be = lifted.to_be_bytes();
+    lifted.zeroize();
     let mut acc = *p;
 
     for byte in k_be.as_ref() {
@@ -56,6 +59,7 @@ pub fn mul_var(k: &Fn, p: &ProjectivePoint) -> ProjectivePoint {
             acc = acc.add(&chosen);
         }
     }
+    k_be.zeroize();
     acc
 }
 
@@ -68,11 +72,16 @@ pub fn mul_var(k: &Fn, p: &ProjectivePoint) -> ProjectivePoint {
 /// selection is a constant-time select on the carry.
 fn lift_scalar(k: &Fn) -> U256 {
     let n = Fn::MODULUS.as_ref();
-    let (lifted_once, carry) = k.retrieve().carrying_add(n, Limb::ZERO);
-    let (lifted_twice, _) = lifted_once.carrying_add(n, Limb::ZERO);
+    let mut k_u = k.retrieve();
+    let (mut lifted_once, carry) = k_u.carrying_add(n, Limb::ZERO);
+    let (mut lifted_twice, _) = lifted_once.carrying_add(n, Limb::ZERO);
     #[allow(clippy::cast_possible_truncation)]
     let carried = Choice::from((carry.0 & 1) as u8);
-    U256::conditional_select(&lifted_twice, &lifted_once, carried)
+    let out = U256::conditional_select(&lifted_twice, &lifted_once, carried);
+    k_u.zeroize();
+    lifted_once.zeroize();
+    lifted_twice.zeroize();
+    out
 }
 
 /// Fixed-base scalar multiplication k·G. Used in signing.
@@ -92,7 +101,9 @@ fn lift_scalar(k: &Fn) -> U256 {
 #[must_use]
 pub fn mul_g(k: &Fn) -> ProjectivePoint {
     let table = comb_table();
-    let k_be = k.retrieve().to_be_bytes();
+    let mut k_u = k.retrieve();
+    let mut k_be = k_u.to_be_bytes();
+    k_u.zeroize();
 
     // Walk windows from LSB to MSB. The scalar is 256 bits, encoded as
     // 32 bytes big-endian. Window i (0..NUM_WINDOWS) covers bits
@@ -119,6 +130,7 @@ pub fn mul_g(k: &Fn) -> ProjectivePoint {
         }
         acc = acc.add(&chosen);
     }
+    k_be.zeroize();
     acc
 }
 

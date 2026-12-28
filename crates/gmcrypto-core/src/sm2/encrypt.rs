@@ -140,13 +140,16 @@ pub fn encrypt<R: TryCryptoRng>(
         // signing path (dudect-gated, fully masked), the SM2 encrypt path
         // is not constant-time-gated and this exhaustion check is a benign
         // fail-closed reject (see `docs/v1.0-reaudit.md` B-9/B-10).
-        let Some((k, sample_ok)) = sample_nonzero_scalar(rng) else {
+        let Some((mut k, sample_ok)) = sample_nonzero_scalar(rng) else {
             return Err(crate::Error::Failed);
         };
         if !bool::from(sample_ok) {
+            k.zeroize();
             return Err(crate::Error::Failed);
         }
-        if let Some(ct) = try_encrypt_once(public, plaintext, &k) {
+        let attempt = try_encrypt_once(public, plaintext, &k);
+        k.zeroize();
+        if let Some(ct) = attempt {
             return Ok(encode(&ct));
         }
     }
@@ -162,12 +165,14 @@ fn try_encrypt_once(public: &Sm2PublicKey, plaintext: &[u8], k: &Fn) -> Option<S
 
     // (x2, y2) = k * P_B; affine
     let kp = mul_var(k, &public.point());
-    let (x2, y2) = kp.to_affine()?;
+    let (mut x2, mut y2) = kp.to_affine()?;
 
     // Z = x2 || y2 (64 bytes), the KDF input.
     let mut z = [0u8; 64];
     z[..32].copy_from_slice(&x2.retrieve().to_be_bytes());
     z[32..].copy_from_slice(&y2.retrieve().to_be_bytes());
+    x2.zeroize();
+    y2.zeroize();
 
     // t = KDF(Z, |plaintext|)
     let mut t = alloc::vec![0u8; plaintext.len()];
@@ -232,10 +237,11 @@ pub(super) fn kdf(z: &[u8], output: &mut [u8]) {
         let mut h = Sm3::new();
         h.update(z);
         h.update(&counter.to_be_bytes());
-        let digest = h.finalize();
+        let mut digest = h.finalize();
         let block_remaining = output.len() - written;
         let copy_len = block_remaining.min(DIGEST_SIZE);
         output[written..written + copy_len].copy_from_slice(&digest[..copy_len]);
+        digest.zeroize();
         written += copy_len;
         // `wrapping_add` so the post-increment after the final block (which
         // is never read — the loop exits on `written == output.len()`)

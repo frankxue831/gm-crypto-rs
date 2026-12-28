@@ -3255,6 +3255,104 @@ fn sm4_gcm_invalid_tag_len_returns_err() {
 }
 
 #[test]
+fn sm4_gcm_empty_nonce_rejected_across_oneshot_and_streaming() {
+    let key = [0x42u8; 16];
+    let mut h = [0u8; 16];
+    gmcrypto_core::sm4::Sm4Cipher::new(&key).encrypt_block(&mut h);
+    let aad = b"";
+    let pt = b"";
+    let non_null_empty = [0u8; 1];
+
+    for nonce_ptr in [core::ptr::null(), non_null_empty.as_ptr()] {
+        let mut ct = [0u8; 16];
+        let mut actual = 99usize;
+        let mut tag = [0u8; 16];
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm4_gcm_encrypt(
+                    key.as_ptr(),
+                    nonce_ptr,
+                    0,
+                    aad.as_ptr(),
+                    0,
+                    pt.as_ptr(),
+                    0,
+                    ct.as_mut_ptr(),
+                    ct.len(),
+                    &mut actual,
+                    tag.as_mut_ptr(),
+                )
+            },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm4_gcm_decrypt(
+                    key.as_ptr(),
+                    nonce_ptr,
+                    0,
+                    aad.as_ptr(),
+                    0,
+                    ct.as_ptr(),
+                    0,
+                    h.as_ptr(),
+                    ct.as_mut_ptr(),
+                    ct.len(),
+                    &mut actual,
+                )
+            },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm4_gcm_encrypt_with_tag_len(
+                    key.as_ptr(),
+                    nonce_ptr,
+                    0,
+                    aad.as_ptr(),
+                    0,
+                    pt.as_ptr(),
+                    0,
+                    12,
+                    ct.as_mut_ptr(),
+                    ct.len(),
+                    &mut actual,
+                    tag.as_mut_ptr(),
+                )
+            },
+            GMCRYPTO_ERR
+        );
+        assert_eq!(
+            unsafe {
+                gmcrypto_sm4_gcm_decrypt_with_tag_len(
+                    key.as_ptr(),
+                    nonce_ptr,
+                    0,
+                    aad.as_ptr(),
+                    0,
+                    ct.as_ptr(),
+                    0,
+                    h.as_ptr(),
+                    12,
+                    ct.as_mut_ptr(),
+                    ct.len(),
+                    &mut actual,
+                )
+            },
+            GMCRYPTO_ERR
+        );
+        assert!(
+            unsafe { gmcrypto_sm4_gcm_encryptor_new(key.as_ptr(), nonce_ptr, 0, aad.as_ptr(), 0) }
+                .is_null()
+        );
+        assert!(
+            unsafe { gmcrypto_sm4_gcm_decryptor_new(key.as_ptr(), nonce_ptr, 0, aad.as_ptr(), 0) }
+                .is_null()
+        );
+    }
+}
+
+#[test]
 fn sm4_ccm_round_trip_matches_core() {
     let key = [0x42u8; 16];
     let nonce = [0x01u8; 12];

@@ -242,6 +242,7 @@ pub struct gmcrypto_sm4_ctr_cipher_t {
 /// [`gmcrypto_sm4_gcm_encryptor_free`].
 pub struct gmcrypto_sm4_gcm_encryptor_t {
     inner: InnerSm4GcmEnc,
+    poisoned: bool,
 }
 
 /// Opaque handle for a streaming (incremental-input, output-BUFFERED)
@@ -1099,9 +1100,11 @@ pub unsafe extern "C" fn gmcrypto_sm4_cbc_decrypt(
         };
         match mode_cbc::decrypt(k_arr, iv_arr, c) {
             // SAFETY: write_output validates the caller buffer.
-            Some(plaintext) => unsafe {
-                write_output(&plaintext, out, out_capacity, out_actual_len)
-            },
+            Some(mut plaintext) => {
+                let rc = unsafe { write_output(&plaintext, out, out_capacity, out_actual_len) };
+                plaintext.zeroize();
+                rc
+            }
             None => GMCRYPTO_ERR,
         }
     })
@@ -1281,8 +1284,10 @@ pub unsafe extern "C" fn gmcrypto_sm4_cbc_decryptor_update(
         // SAFETY: dec non-null per check above.
         let d = unsafe { &mut *dec };
         d.inner.update(input);
-        let emitted = d.inner.take_output();
-        unsafe { write_output(&emitted, out, out_capacity, out_actual_len) }
+        let mut emitted = d.inner.take_output();
+        let rc = unsafe { write_output(&emitted, out, out_capacity, out_actual_len) };
+        emitted.zeroize();
+        rc
     })
 }
 
@@ -1308,9 +1313,11 @@ pub unsafe extern "C" fn gmcrypto_sm4_cbc_decryptor_finalize(
         }
         // SAFETY: dec came from Box::into_raw; take ownership and drop.
         let boxed = unsafe { Box::from_raw(dec) };
-        if let Some(final_bytes) = boxed.inner.finalize() {
+        if let Some(mut final_bytes) = boxed.inner.finalize() {
             // SAFETY: write_output's contract documented at its decl.
-            unsafe { write_output(&final_bytes, out, out_capacity, out_actual_len) }
+            let rc = unsafe { write_output(&final_bytes, out, out_capacity, out_actual_len) };
+            final_bytes.zeroize();
+            rc
         } else {
             if !out_actual_len.is_null() {
                 // SAFETY: caller-asserted non-null.
@@ -1568,9 +1575,11 @@ pub unsafe extern "C" fn gmcrypto_sm4_ctr_cipher_free(cipher: *mut gmcrypto_sm4_
 // `tag_len` for the truncated variant). Streaming SM4-GCM and SM4-CCM FFI handles follow below.
 // ============================================================
 
-/// SM4-GCM single-shot encrypt. `ct_out` receives `pt_len` bytes (via
-/// the capacity/actual-len convention); `tag_out` receives exactly 16
-/// bytes. Returns [`GMCRYPTO_OK`] / [`GMCRYPTO_ERR`].
+/// SM4-GCM single-shot encrypt. `nonce_len` must be non-zero (12 bytes
+/// canonical; empty nonces return [`GMCRYPTO_ERR`] per NIST SP 800-38D
+/// §5.2.1.1). `ct_out` receives `pt_len` bytes (via the capacity/actual-len
+/// convention); `tag_out` receives exactly 16 bytes. Returns [`GMCRYPTO_OK`] /
+/// [`GMCRYPTO_ERR`].
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm4_gcm_encrypt(
@@ -1587,6 +1596,9 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encrypt(
     tag_out: *mut u8,
 ) -> c_int {
     ffi_guard(|| {
+        if nonce_len == 0 {
+            return GMCRYPTO_ERR;
+        }
         let k = match unsafe { try_slice(key, GMCRYPTO_SM4_KEY_SIZE) } {
             Some(s) => s,
             None => return GMCRYPTO_ERR,
@@ -1610,9 +1622,9 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encrypt(
         if tag_out.is_null() {
             return GMCRYPTO_ERR;
         }
-        // `None` only when `pt_len > 2^36 − 32` (the GCM keystream
-        // ceiling). Collapses to the single error code like every other
-        // failure path.
+        // `None` when `nonce` is empty or `pt_len > 2^36 − 32` (the GCM
+        // keystream ceiling). Collapses to the single error code like every
+        // other failure path.
         let (ciphertext, tag) = match mode_gcm::encrypt(k_arr, n, a, p) {
             Some(out) => out,
             None => return GMCRYPTO_ERR,
@@ -1628,9 +1640,10 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encrypt(
     })
 }
 
-/// SM4-GCM single-shot decrypt with a 16-byte tag. `pt_out` receives
-/// `ct_len` bytes. Returns [`GMCRYPTO_OK`] only if the tag verifies;
-/// [`GMCRYPTO_ERR`] on any failure (single failure mode).
+/// SM4-GCM single-shot decrypt with a 16-byte tag. `nonce_len` must be
+/// non-zero (NIST SP 800-38D §5.2.1.1); `pt_out` receives `ct_len` bytes.
+/// Returns [`GMCRYPTO_OK`] only if the tag verifies; [`GMCRYPTO_ERR`] on any
+/// failure (single failure mode).
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm4_gcm_decrypt(
@@ -1647,6 +1660,9 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_decrypt(
     pt_actual_len: *mut usize,
 ) -> c_int {
     ffi_guard(|| {
+        if nonce_len == 0 {
+            return GMCRYPTO_ERR;
+        }
         let k = match unsafe { try_slice(key, GMCRYPTO_SM4_KEY_SIZE) } {
             Some(s) => s,
             None => return GMCRYPTO_ERR,
@@ -1677,17 +1693,20 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_decrypt(
         };
         match mode_gcm::decrypt(k_arr, n, a, c, t_arr) {
             // SAFETY: pt_out valid for pt_capacity bytes; pt_actual_len valid.
-            Some(plaintext) => unsafe {
-                write_output(&plaintext, pt_out, pt_capacity, pt_actual_len)
-            },
+            Some(mut plaintext) => {
+                let rc = unsafe { write_output(&plaintext, pt_out, pt_capacity, pt_actual_len) };
+                plaintext.zeroize();
+                rc
+            }
             None => GMCRYPTO_ERR,
         }
     })
 }
 
-/// SM4-GCM encrypt with a truncated tag. `tag_len` must be in
+/// SM4-GCM encrypt with a truncated tag. `nonce_len` must be non-zero
+/// (NIST SP 800-38D §5.2.1.1); `tag_len` must be in
 /// `{4, 8, 12, 13, 14, 15, 16}`; `tag_out` receives `tag_len` bytes.
-/// Invalid `tag_len` → [`GMCRYPTO_ERR`].
+/// Invalid `nonce_len` or `tag_len` → [`GMCRYPTO_ERR`].
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm4_gcm_encrypt_with_tag_len(
@@ -1705,6 +1724,9 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encrypt_with_tag_len(
     tag_out: *mut u8,
 ) -> c_int {
     ffi_guard(|| {
+        if nonce_len == 0 {
+            return GMCRYPTO_ERR;
+        }
         let tl = match GcmTagLen::new(tag_len) {
             Some(t) => t,
             None => return GMCRYPTO_ERR,
@@ -1732,8 +1754,8 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encrypt_with_tag_len(
         if tag_out.is_null() {
             return GMCRYPTO_ERR;
         }
-        // `None` only when `pt_len > 2^36 − 32` (the GCM keystream
-        // ceiling). Collapses to the single error code.
+        // `None` when `nonce` is empty or `pt_len > 2^36 − 32` (the GCM
+        // keystream ceiling). Collapses to the single error code.
         let (ciphertext, tag) = match mode_gcm::encrypt_with_tag_len(k_arr, n, a, p, tl) {
             Some(out) => out,
             None => return GMCRYPTO_ERR,
@@ -1749,9 +1771,10 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encrypt_with_tag_len(
     })
 }
 
-/// SM4-GCM decrypt with a truncated tag. `tag` is `tag_len` bytes;
-/// `tag_len` must be in `{4, 8, 12, 13, 14, 15, 16}`. `pt_out`
-/// receives `ct_len` bytes. [`GMCRYPTO_ERR`] on any failure.
+/// SM4-GCM decrypt with a truncated tag. `nonce_len` must be non-zero
+/// (NIST SP 800-38D §5.2.1.1); `tag` is `tag_len` bytes; `tag_len` must be in
+/// `{4, 8, 12, 13, 14, 15, 16}`. `pt_out` receives `ct_len` bytes.
+/// [`GMCRYPTO_ERR`] on any failure.
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm4_gcm_decrypt_with_tag_len(
@@ -1769,6 +1792,9 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_decrypt_with_tag_len(
     pt_actual_len: *mut usize,
 ) -> c_int {
     ffi_guard(|| {
+        if nonce_len == 0 {
+            return GMCRYPTO_ERR;
+        }
         let k = match unsafe { try_slice(key, GMCRYPTO_SM4_KEY_SIZE) } {
             Some(s) => s,
             None => return GMCRYPTO_ERR,
@@ -1796,9 +1822,11 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_decrypt_with_tag_len(
         };
         match mode_gcm::decrypt_with_tag_len(k_arr, n, a, c, t) {
             // SAFETY: pt_out valid for pt_capacity bytes; pt_actual_len valid.
-            Some(plaintext) => unsafe {
-                write_output(&plaintext, pt_out, pt_capacity, pt_actual_len)
-            },
+            Some(mut plaintext) => {
+                let rc = unsafe { write_output(&plaintext, pt_out, pt_capacity, pt_actual_len) };
+                plaintext.zeroize();
+                rc
+            }
             None => GMCRYPTO_ERR,
         }
     })
@@ -1896,9 +1924,11 @@ pub unsafe extern "C" fn gmcrypto_sm4_ccm_decrypt(
         };
         match mode_ccm::decrypt(k_arr, n, a, c, tag_len) {
             // SAFETY: pt_out valid for pt_capacity bytes; pt_actual_len valid.
-            Some(plaintext) => unsafe {
-                write_output(&plaintext, pt_out, pt_capacity, pt_actual_len)
-            },
+            Some(mut plaintext) => {
+                let rc = unsafe { write_output(&plaintext, pt_out, pt_capacity, pt_actual_len) };
+                plaintext.zeroize();
+                rc
+            }
             None => GMCRYPTO_ERR,
         }
     })
@@ -2143,12 +2173,12 @@ pub unsafe extern "C" fn gmcrypto_sm4_xts_decrypt_sectors(
 // ============================================================
 
 /// Construct a streaming SM4-GCM encryptor. `key` is exactly 16 bytes;
-/// `nonce` is `nonce_len` bytes (12 = canonical; other lengths invoke
-/// the extra GHASH J0-derivation per NIST SP 800-38D §8.2.2); `aad` is
-/// the full associated data (the message header, supplied up-front).
-/// Returns NULL on invalid pointer/length input. **Nonce uniqueness is
-/// the caller's responsibility** — reusing `(key, nonce)` is
-/// catastrophic for GCM.
+/// `nonce` is `nonce_len` bytes with `nonce_len > 0` (12 = canonical; other
+/// non-empty lengths invoke the extra GHASH J0-derivation per NIST SP 800-38D
+/// §8.2.2; empty nonces return `NULL` per §5.2.1.1); `aad` is the full
+/// associated data (the message header, supplied up-front). Returns NULL on
+/// invalid pointer/length input. **Nonce uniqueness is the caller's
+/// responsibility** — reusing `(key, nonce)` is catastrophic for GCM.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_new(
     key: *const u8,
@@ -2158,12 +2188,16 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_new(
     aad_len: usize,
 ) -> *mut gmcrypto_sm4_gcm_encryptor_t {
     let result = std::panic::catch_unwind(|| {
+        if nonce_len == 0 {
+            return None;
+        }
         let k = unsafe { try_slice(key, GMCRYPTO_SM4_KEY_SIZE) }?;
         let n = unsafe { try_slice(nonce, nonce_len) }?;
         let a = unsafe { try_slice(aad, aad_len) }?;
         let k_arr: &[u8; GMCRYPTO_SM4_KEY_SIZE] = k.try_into().ok()?;
         Some(Box::into_raw(Box::new(gmcrypto_sm4_gcm_encryptor_t {
             inner: InnerSm4GcmEnc::new(k_arr, n, a),
+            poisoned: false,
         })))
     });
     match result {
@@ -2178,9 +2212,10 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_new(
 /// capacity returns [`GMCRYPTO_ERR`] (and the required length is written
 /// to `*out_actual_len`), and the encryptor state is left mid-stream
 /// (the chunk's ciphertext is lost — size the buffer correctly).
-/// Returns [`GMCRYPTO_ERR`] once the cumulative plaintext would exceed
-/// the GCM ceiling (`2^36 − 32` bytes); the encryptor is poisoned and
-/// all later calls also return [`GMCRYPTO_ERR`].
+/// Returns [`GMCRYPTO_ERR`] (writing `0` to `*out_actual_len`) once the
+/// cumulative plaintext would exceed the GCM ceiling (`2^36 − 32` bytes);
+/// the encryptor is poisoned and all later `_update` and `_finalize*` calls
+/// also return [`GMCRYPTO_ERR`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_update(
     enc: *mut gmcrypto_sm4_gcm_encryptor_t,
@@ -2201,10 +2236,16 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_update(
         // SAFETY: enc non-null per the check; caller guarantees unique
         // access for the duration of this call.
         let e = unsafe { &mut *enc };
-        match e.inner.update(input) {
+        if let Some(ct) = e.inner.update(input) {
             // SAFETY: out valid for out_capacity; out_actual_len valid.
-            Some(ct) => unsafe { write_output(&ct, out, out_capacity, out_actual_len) },
-            None => GMCRYPTO_ERR, // length-ceiling overflow → poisoned
+            unsafe { write_output(&ct, out, out_capacity, out_actual_len) }
+        } else {
+            e.poisoned = true;
+            if !out_actual_len.is_null() {
+                // SAFETY: caller-asserted valid *mut usize.
+                unsafe { ptr::write(out_actual_len, 0) };
+            }
+            GMCRYPTO_ERR // length-ceiling overflow → poisoned
         }
     })
 }
@@ -2212,7 +2253,8 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_update(
 /// Finish and emit the full 16-byte tag. **Consumes the encryptor —
 /// the handle is freed by this call** (even on error); do NOT call
 /// [`gmcrypto_sm4_gcm_encryptor_free`] on it afterwards. `tag_out`
-/// must be valid for exactly 16 bytes.
+/// must be valid for exactly 16 bytes. Returns [`GMCRYPTO_ERR`] if the
+/// encryptor was poisoned by a prior length-ceiling overflow.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_finalize(
     enc: *mut gmcrypto_sm4_gcm_encryptor_t,
@@ -2223,9 +2265,9 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_finalize(
             return GMCRYPTO_ERR;
         }
         // SAFETY: enc came from Box::into_raw; take ownership + free
-        // (consumed even if tag_out is invalid, per the CBC precedent).
+        // (consumed even if poisoned or tag_out is invalid, per the CBC precedent).
         let boxed = unsafe { Box::from_raw(enc) };
-        if tag_out.is_null() {
+        if boxed.poisoned || tag_out.is_null() {
             return GMCRYPTO_ERR;
         }
         let tag = boxed.inner.finalize();
@@ -2237,8 +2279,10 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_finalize(
 
 /// Finish and emit a truncated tag of `tag_len` bytes (`MSB_t` per NIST
 /// SP 800-38D §5.2.1.2). `tag_len` must be in `{4, 8, 12, 13, 14, 15,
-/// 16}` (else [`GMCRYPTO_ERR`]). **Consumes the encryptor — the handle
-/// is freed by this call** (even on error); do NOT call
+/// 16}` (else [`GMCRYPTO_ERR`]). Returns [`GMCRYPTO_ERR`] (with
+/// `*out_actual_len = 0`) if the encryptor was poisoned by a prior
+/// length-ceiling overflow or `tag_len` is invalid. **Consumes the encryptor —
+/// the handle is freed by this call** (even on error); do NOT call
 /// [`gmcrypto_sm4_gcm_encryptor_free`] afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_finalize_with_tag_len(
@@ -2252,9 +2296,16 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_finalize_with_tag_len(
         if enc.is_null() {
             return GMCRYPTO_ERR;
         }
+        if !out_actual_len.is_null() {
+            // SAFETY: caller-asserted valid *mut usize.
+            unsafe { ptr::write(out_actual_len, 0) };
+        }
         // SAFETY: enc came from Box::into_raw; take ownership + free
-        // (consumed even on invalid tag_len — the handle is spent).
+        // (consumed even on poison or invalid tag_len — the handle is spent).
         let boxed = unsafe { Box::from_raw(enc) };
+        if boxed.poisoned {
+            return GMCRYPTO_ERR;
+        }
         let tl = match GcmTagLen::new(tag_len) {
             Some(t) => t,
             None => return GMCRYPTO_ERR, // boxed dropped here → freed
@@ -2280,7 +2331,8 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_free(enc: *mut gmcrypto_sm4_
 }
 
 /// Construct a streaming SM4-GCM decryptor. Same parameter contract as
-/// [`gmcrypto_sm4_gcm_encryptor_new`]. Returns NULL on invalid input.
+/// [`gmcrypto_sm4_gcm_encryptor_new`] (`nonce_len` must be non-zero).
+/// Returns NULL on invalid input.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm4_gcm_decryptor_new(
     key: *const u8,
@@ -2290,6 +2342,9 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_decryptor_new(
     aad_len: usize,
 ) -> *mut gmcrypto_sm4_gcm_decryptor_t {
     let result = std::panic::catch_unwind(|| {
+        if nonce_len == 0 {
+            return None;
+        }
         let k = unsafe { try_slice(key, GMCRYPTO_SM4_KEY_SIZE) }?;
         let n = unsafe { try_slice(nonce, nonce_len) }?;
         let a = unsafe { try_slice(aad, aad_len) }?;
@@ -2376,9 +2431,11 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_decryptor_finalize_verify(
             Some(s) => s,
             None => return GMCRYPTO_ERR, // boxed dropped → freed; len already 0
         };
-        if let Some(pt) = boxed.inner.finalize_verify(t) {
+        if let Some(mut pt) = boxed.inner.finalize_verify(t) {
             // SAFETY: out valid for out_capacity; out_actual_len valid.
-            unsafe { write_output(&pt, out, out_capacity, out_actual_len) }
+            let rc = unsafe { write_output(&pt, out, out_capacity, out_actual_len) };
+            pt.zeroize();
+            rc
         } else {
             GMCRYPTO_ERR // commit-on-verify failure; len already 0
         }
@@ -2652,9 +2709,11 @@ pub unsafe extern "C" fn gmcrypto_sm4_ccm_decryptor_finalize_verify(
             Some(s) => s,
             None => return GMCRYPTO_ERR, // boxed dropped → freed; len already 0
         };
-        if let Some(pt) = boxed.inner.finalize_verify(t) {
+        if let Some(mut pt) = boxed.inner.finalize_verify(t) {
             // SAFETY: out valid for out_capacity; out_actual_len valid.
-            unsafe { write_output(&pt, out, out_capacity, out_actual_len) }
+            let rc = unsafe { write_output(&pt, out, out_capacity, out_actual_len) };
+            pt.zeroize();
+            rc
         } else {
             GMCRYPTO_ERR // commit-on-verify failure; len already 0
         }
@@ -3267,7 +3326,11 @@ pub unsafe extern "C" fn gmcrypto_sm2_decrypt(
         // borrow for the duration of the call.
         let k = unsafe { &*key };
         match sm2_decrypt(&k.inner, c) {
-            Ok(pt) => unsafe { write_output(&pt, out_pt, out_capacity, out_actual_len) },
+            Ok(mut pt) => {
+                let rc = unsafe { write_output(&pt, out_pt, out_capacity, out_actual_len) };
+                pt.zeroize();
+                rc
+            }
             Err(_) => GMCRYPTO_ERR,
         }
     })
@@ -3394,7 +3457,11 @@ pub unsafe extern "C" fn gmcrypto_sm2_decrypt_c1c3c2(
         // SAFETY: key non-null per check above.
         let k = unsafe { &*key };
         match sm2_decrypt(&k.inner, &der_bytes) {
-            Ok(pt) => unsafe { write_output(&pt, out_pt, out_capacity, out_actual_len) },
+            Ok(mut pt) => {
+                let rc = unsafe { write_output(&pt, out_pt, out_capacity, out_actual_len) };
+                pt.zeroize();
+                rc
+            }
             Err(_) => GMCRYPTO_ERR,
         }
     })
@@ -3438,7 +3505,11 @@ pub unsafe extern "C" fn gmcrypto_sm2_decrypt_c1c2c3_legacy(
         // SAFETY: key non-null per check above.
         let k = unsafe { &*key };
         match sm2_decrypt(&k.inner, &der_bytes) {
-            Ok(pt) => unsafe { write_output(&pt, out_pt, out_capacity, out_actual_len) },
+            Ok(mut pt) => {
+                let rc = unsafe { write_output(&pt, out_pt, out_capacity, out_actual_len) };
+                pt.zeroize();
+                rc
+            }
             Err(_) => GMCRYPTO_ERR,
         }
     })
@@ -4901,13 +4972,15 @@ pub unsafe extern "C" fn gmcrypto_tlcp_derive_master_secret(
         if out.is_null() {
             return GMCRYPTO_ERR;
         }
+        let mut pm_arr = kx_to_array::<48>(pm);
         let mut master = [0u8; 48];
         derive_master_secret(
-            &kx_to_array::<48>(pm),
+            &pm_arr,
             &kx_to_array::<32>(cr),
             &kx_to_array::<32>(sr),
             &mut master,
         );
+        pm_arr.zeroize();
         // SAFETY: `out` verified non-null and valid for 48 writes; `master` is
         // a local stack array disjoint from caller memory.
         let rc = unsafe { write_exact(&master, out) };
@@ -4947,13 +5020,15 @@ pub unsafe extern "C" fn gmcrypto_tlcp_derive_key_block(
         if out.is_null() {
             return GMCRYPTO_ERR;
         }
+        let mut ms_arr = kx_to_array::<48>(ms);
         let mut kb = vec![0u8; out_len];
         derive_key_block(
-            &kx_to_array::<48>(ms),
+            &ms_arr,
             &kx_to_array::<32>(cr),
             &kx_to_array::<32>(sr),
             &mut kb,
         );
+        ms_arr.zeroize();
         // SAFETY: `out` verified non-null and valid for `out_len` writes; `kb`
         // is a freshly allocated disjoint Rust buffer.
         let rc = unsafe { write_exact(&kb, out) };
@@ -4988,13 +5063,10 @@ pub unsafe extern "C" fn gmcrypto_tlcp_finished_verify_data(
         if out.is_null() {
             return GMCRYPTO_ERR;
         }
+        let mut ms_arr = kx_to_array::<48>(ms);
         let mut vd = [0u8; 12];
-        finished_verify_data(
-            &kx_to_array::<48>(ms),
-            role,
-            &kx_to_array::<32>(th),
-            &mut vd,
-        );
+        finished_verify_data(&ms_arr, role, &kx_to_array::<32>(th), &mut vd);
+        ms_arr.zeroize();
         // SAFETY: `out` verified non-null and valid for 12 writes; `vd` is a
         // local stack array disjoint from caller memory.
         let rc = unsafe { write_exact(&vd, out) };
@@ -5165,7 +5237,9 @@ pub unsafe extern "C" fn gmcrypto_tlcp_record_keys_cbc_new(
         let role = tlcp_role(role)?;
         // SAFETY: forwarded caller contract — `key_block` valid for 128 reads.
         let block = unsafe { try_slice(key_block, GMCRYPTO_TLCP_CBC_KEY_BLOCK_LEN) }?;
-        let inner = RecordKeysCbc::from_key_block(role, &kx_to_array::<128>(block));
+        let mut kb = kx_to_array::<128>(block);
+        let inner = RecordKeysCbc::from_key_block(role, &kb);
+        kb.zeroize();
         Some(Box::into_raw(Box::new(gmcrypto_tlcp_record_keys_cbc_t {
             inner,
         })))
@@ -5201,7 +5275,9 @@ pub unsafe extern "C" fn gmcrypto_tlcp_record_keys_gcm_new(
         let role = tlcp_role(role)?;
         // SAFETY: forwarded caller contract — `key_block` valid for 40 reads.
         let block = unsafe { try_slice(key_block, GMCRYPTO_TLCP_GCM_KEY_BLOCK_LEN) }?;
-        let inner = RecordKeysGcm::from_key_block(role, &kx_to_array::<40>(block));
+        let mut kb = kx_to_array::<40>(block);
+        let inner = RecordKeysGcm::from_key_block(role, &kb);
+        kb.zeroize();
         Some(Box::into_raw(Box::new(gmcrypto_tlcp_record_keys_gcm_t {
             inner,
         })))
