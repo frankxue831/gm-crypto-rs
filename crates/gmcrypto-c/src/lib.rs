@@ -40,11 +40,11 @@
 //!
 //! # Handle ownership
 //!
-//! Opaque handles are heap-allocated `Box<T>`s returned as
-//! `*mut T_t`. Callers MUST pair each `_new` with exactly one
-//! `_free` to avoid leaks. Double-free or use-after-free is
-//! undefined behaviour (per `Box::from_raw`'s contract). Calling
-//! `_free(NULL)` is a no-op (mirrors C's `free()` semantics).
+//! Release every owned handle exactly once. A consuming call such as
+//! `_finalize` or `gmcrypto_hmac_sm3_verify` frees the handle even on
+//! error. Use the matching `_free` only for handles you still own.
+//! See each function's ownership contract. Double-free and use-after-free
+//! are undefined behaviour. Calling `_free(NULL)` is a no-op.
 //!
 //! # Constant-time
 //!

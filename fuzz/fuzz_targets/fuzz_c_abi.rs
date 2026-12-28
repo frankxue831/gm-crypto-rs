@@ -376,7 +376,7 @@ fuzz_target!(|data: &[u8]| {
             //     GMCRYPTO_ERR rather than dereference or panic across FFI.
             5 => {
                 let mut digest = [0u8; GMCRYPTO_SM3_DIGEST_SIZE];
-                let mut out = [0u8; 32];
+                let mut out = [0u8; GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE];
                 let mut out_len = 0usize;
                 assert_eq!(
                     gmcrypto_sm3_hash(ptr::null(), 1, digest.as_mut_ptr()),

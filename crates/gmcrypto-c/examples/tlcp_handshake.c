@@ -102,27 +102,26 @@ int main(void) {
         return 1;
     }
 
-    uint8_t pms_a[48], pms_b[48];
+    int result = 1;
+    uint8_t pms_a[48], pms_b[48], master[48];
+    uint8_t key_block[GMCRYPTO_TLCP_CBC_KEY_BLOCK_LEN];
+    gmcrypto_tlcp_record_keys_cbc_t *keys = NULL;
     /* B replies (R_B + its half of the agreed pre_master); A completes. The
      * completers CONSUME + FREE their handles — do NOT free them again. */
     if (gmcrypto_sm2_kx_responder_respond_unconfirmed(resp, r_a, r_b, pms_b) !=
         GMCRYPTO_OK) {
         fprintf(stderr, "responder failed\n");
         gmcrypto_sm2_kx_initiator_free(init);
-        gmcrypto_sm2_privkey_free(a_priv);
-        gmcrypto_sm2_pubkey_free(b_pub);
-        gmcrypto_sm2_privkey_free(b_priv);
-        gmcrypto_sm2_pubkey_free(a_pub);
-        return 1;
+        goto cleanup;
     }
     if (gmcrypto_sm2_kx_initiator_derive_unconfirmed(init, r_b, pms_a) !=
         GMCRYPTO_OK) {
         fprintf(stderr, "initiator failed\n");
-        return 1;
+        goto cleanup;
     }
     if (memcmp(pms_a, pms_b, 48) != 0) {
         fprintf(stderr, "pre_master mismatch\n");
-        return 1;
+        goto cleanup;
     }
     printf("1. pre_master agreed (48 bytes) via no-confirmation SM2-KX\n");
 
@@ -130,25 +129,22 @@ int main(void) {
     uint8_t client_random[32], server_random[32];
     memset(client_random, 0x11, 32);
     memset(server_random, 0x22, 32);
-    uint8_t master[48];
     if (gmcrypto_tlcp_derive_master_secret(pms_a, client_random, server_random,
                                            master) != GMCRYPTO_OK) {
-        return 1;
+        goto cleanup;
     }
-    uint8_t key_block[GMCRYPTO_TLCP_CBC_KEY_BLOCK_LEN];
     if (gmcrypto_tlcp_derive_key_block(master, client_random, server_random,
                                        key_block, sizeof key_block) !=
         GMCRYPTO_OK) {
-        return 1;
+        goto cleanup;
     }
     printf("2. master_secret + 128-byte CBC key block derived\n");
 
     /* --- 3. SM4-CBC record protect / deprotect --- */
     /* role 0 = Client: protect (write) and deprotect (read) that direction. */
-    gmcrypto_tlcp_record_keys_cbc_t *keys =
-        gmcrypto_tlcp_record_keys_cbc_new(0, key_block);
+    keys = gmcrypto_tlcp_record_keys_cbc_new(0, key_block);
     if (!keys) {
-        return 1;
+        goto cleanup;
     }
     const uint8_t version[2] = {GMCRYPTO_TLCP_RECORD_VERSION_MAJOR,
                                 GMCRYPTO_TLCP_RECORD_VERSION_MINOR};
@@ -161,18 +157,18 @@ int main(void) {
     if (gmcrypto_tlcp_protect_cbc(keys, seq, 23 /* application_data */, version,
                                   plaintext, pt_len, record, sizeof record,
                                   &record_len) != GMCRYPTO_OK) {
-        return 1;
+        goto cleanup;
     }
     uint8_t recovered[256];
     size_t rec_len = 0;
     if (gmcrypto_tlcp_deprotect_cbc(keys, seq, 23, version, record, record_len,
                                     recovered, sizeof recovered, &rec_len) !=
         GMCRYPTO_OK) {
-        return 1;
+        goto cleanup;
     }
     if (rec_len != pt_len || memcmp(recovered, plaintext, pt_len) != 0) {
         fprintf(stderr, "record round-trip mismatch\n");
-        return 1;
+        goto cleanup;
     }
     printf("3. SM4-CBC record round-trip OK (%zu -> %zu -> %zu bytes)\n", pt_len,
            record_len, rec_len);
@@ -186,19 +182,13 @@ int main(void) {
         gmcrypto_tlcp_finished_verify_data(master, 1, transcript_hash,
                                            server_finished) != GMCRYPTO_OK) {
         fprintf(stderr, "finished_verify_data failed\n");
-        GMCRYPTO_ZEROIZE(pms_a, 48);
-        GMCRYPTO_ZEROIZE(pms_b, 48);
-        GMCRYPTO_ZEROIZE(master, 48);
-        GMCRYPTO_ZEROIZE(key_block, sizeof key_block);
-        gmcrypto_tlcp_record_keys_cbc_free(keys);
-        gmcrypto_sm2_privkey_free(a_priv);
-        gmcrypto_sm2_pubkey_free(b_pub);
-        gmcrypto_sm2_privkey_free(b_priv);
-        gmcrypto_sm2_pubkey_free(a_pub);
-        return 1;
+        goto cleanup;
     }
     printf("4. Finished verify_data computed (client + server)\n");
 
+    result = 0;
+
+cleanup:
     /* Wipe secrets the library handed to caller memory (it wipes its own
      * internal copies, not yours). */
     GMCRYPTO_ZEROIZE(pms_a, 48);
@@ -211,6 +201,8 @@ int main(void) {
     gmcrypto_sm2_privkey_free(b_priv);
     gmcrypto_sm2_pubkey_free(a_pub);
 
-    printf("\nFull TLCP handshake-to-record flow completed from C.\n");
-    return 0;
+    if (result == 0) {
+        printf("\nFull TLCP handshake-to-record flow completed from C.\n");
+    }
+    return result;
 }
