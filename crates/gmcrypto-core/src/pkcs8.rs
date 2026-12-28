@@ -4,9 +4,11 @@
 //!
 //! ```text
 //! OneAsymmetricKey ::= SEQUENCE {
-//!     version              INTEGER (0),
+//!     version              INTEGER (0 | 1),
 //!     privateKeyAlgorithm  AlgorithmIdentifier,
-//!     privateKey           OCTET STRING -- DER-encoded ECPrivateKey
+//!     privateKey           OCTET STRING, -- DER-encoded ECPrivateKey
+//!     attributes           [0] IMPLICIT Attributes OPTIONAL,
+//!     publicKey            [1] IMPLICIT BIT STRING OPTIONAL -- present iff version = 1
 //! }
 //!
 //! EncryptedPrivateKeyInfo ::= SEQUENCE {
@@ -189,13 +191,44 @@ pub fn encode(key: &Sm2PrivateKey) -> Vec<u8> {
     out
 }
 
+// The [0] wrapper is an IMPLICIT SET OF Attribute. Check the DER framing
+// and ordering of both sets without interpreting application-specific values.
+fn check_attributes(mut attributes: &[u8]) -> Option<()> {
+    let mut previous: &[u8] = &[];
+    while !attributes.is_empty() {
+        let (body, next) = reader::read_sequence(attributes)?;
+        let current = &attributes[..attributes.len() - next.len()];
+        if current < previous {
+            return None;
+        }
+        previous = current;
+        let (_, rest) = reader::read_oid(body)?;
+        let (mut values, rest) = reader::read_set(rest)?;
+        if !rest.is_empty() || values.is_empty() {
+            return None;
+        }
+        let mut last_value: &[u8] = &[];
+        while !values.is_empty() {
+            let (value, rest) = reader::read_any_tlv(values)?;
+            if value < last_value || value[0] == 0 {
+                return None;
+            }
+            last_value = value;
+            values = rest;
+        }
+        attributes = next;
+    }
+    Some(())
+}
+
 /// Decode an unencrypted PKCS#8 `OneAsymmetricKey` blob into an
 /// [`Sm2PrivateKey`].
 ///
 /// Validates the version (`0` without an outer public key, `1` with one),
 /// the privateKeyAlgorithm (`id-ecPublicKey` + `sm2p256v1`), the inner
 /// `ECPrivateKey` scalar (`d ∈ [1, n-2]`), and any optional public key (must
-/// match `d·G`).
+/// match `d·G`). Optional attributes are checked for DER framing and
+/// SET OF ordering. Their values use single-byte tags and remain opaque.
 ///
 /// # Errors
 ///
@@ -232,7 +265,12 @@ pub fn decode(input: &[u8]) -> Result<Sm2PrivateKey, Error> {
     // secret material. RFC 5958 Appendix A uses IMPLICIT TAGS: optional
     // constructed `[0]` Attributes precede the primitive `[1]` BIT STRING
     // publicKey (required on v2, forbidden on v1).
-    let tail = reader::read_context_tagged_explicit(body, 0).map_or(body, |(_, rest)| rest);
+    let tail = if let Some((attrs, rest)) = reader::read_context_tagged_explicit(body, 0) {
+        check_attributes(attrs).ok_or(Error::Failed)?;
+        rest
+    } else {
+        body
+    };
     let outer_public = if version == [PKCS8_V2] {
         let (bits, rest) = reader::read_context_tagged_implicit(tail, 1).ok_or(Error::Failed)?;
         let point = bits.strip_prefix(&[0]).ok_or(Error::Failed)?;
@@ -569,6 +607,30 @@ mod tests {
     }
 
     #[test]
+    fn attribute_sets_require_ordered_complete_elements() {
+        // Attribute with OID 1.2 and a SET OF OCTET STRING values.
+        let attribute = |values: &[u8]| {
+            let mut body = Vec::new();
+            writer::write_oid(&mut body, &[42]);
+            writer::write_set(&mut body, values);
+            let mut attr = Vec::new();
+            writer::write_sequence(&mut attr, &body);
+            attr
+        };
+        let a = [4, 1, 1];
+        let b = [4, 1, 2];
+        assert!(check_attributes(&attribute(&[])).is_none());
+        assert!(check_attributes(&attribute(&[4, 1])).is_none());
+        assert!(check_attributes(&attribute(&[0, 0])).is_none());
+        assert!(check_attributes(&attribute(&[a, b].concat())).is_some());
+        assert!(check_attributes(&attribute(&[a, a].concat())).is_some());
+        assert!(check_attributes(&attribute(&[b, a].concat())).is_none());
+        assert!(check_attributes(&[attribute(&a), attribute(&b)].concat()).is_some());
+        assert!(check_attributes(&[attribute(&a), attribute(&a)].concat()).is_some());
+        assert!(check_attributes(&[attribute(&b), attribute(&a)].concat()).is_none());
+    }
+
+    #[test]
     fn v2_outer_public_key_round_trip() {
         let key = sample_key();
         let v1 = encode(&key);
@@ -590,6 +652,12 @@ mod tests {
         assert!(bool::from(decoded.public_key().ct_eq(&key.public_key())));
         let with_attrs = [&[0xA0, 0][..], &public].concat();
         assert!(decode(&wrap(1, &with_attrs)).is_ok());
+        let attr = [0xa0, 10, 0x30, 8, 6, 1, 42, 0x31, 3, 4, 1, 42];
+        assert!(decode(&wrap(0, &attr)).is_ok());
+        assert!(decode(&wrap(1, &[&attr[..], &public].concat())).is_ok());
+        let truncated = [0xa0, 1, 0x30];
+        assert!(decode(&wrap(1, &[&truncated[..], &public].concat())).is_err());
+        assert!(decode(&wrap(0, &truncated)).is_err());
         assert!(decode(&wrap(1, &[])).is_err());
         assert!(decode(&wrap(0, &public)).is_err());
         assert!(decode(&wrap(1, &public.repeat(2))).is_err());

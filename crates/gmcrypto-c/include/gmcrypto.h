@@ -1560,8 +1560,9 @@ int gmcrypto_sm2_encrypt_c1c3c2(const gmcrypto_sm2_pubkey_t *key,
 /*
  SM2 private-key decrypt of a modern raw byte-concat
  `C1 || C3 || C2` ciphertext. Input length must be at least
- `65 + 32 = 97` bytes (C1 + C3 + C2, where C2 may be empty) and at most
- `65 + 32 + (16 MiB - 110)` bytes.
+ `65 + 32 = 97` bytes (C1 + C3 + C2, where C2 may be empty). Both
+ raw formats require the re-encoded DER SEQUENCE body to fit below
+ 16 MiB. C2 up to 16 MiB minus 110 bytes always fits.
 
  Same failure-mode posture as [`gmcrypto_sm2_decrypt`]: single
  [`GMCRYPTO_ERR`] on any failure mode (malformed input, off-curve

@@ -1731,15 +1731,18 @@ fn sm2_raw_decrypt_empty_c2_oversized_and_pkcs8_iters_bounds() {
     // Oversized raw ciphertexts above the 16 MiB DER envelope ceiling are
     // rejected up-front before decoding or re-encoding (no panic/abort).
     let oversized_len = 65 + 32 + (16 * 1024 * 1024 - 109);
-    let dummy_byte = 0x04u8;
+    let mut oversized = vec![0; oversized_len];
+    oversized[0] = 4;
+    oversized[1] = 0x80;
+    oversized[33] = 0x80;
     let mut pt_back = [0u8; 32];
     let mut pt_len = 0usize;
     assert_eq!(
         unsafe {
             gmcrypto_sm2_decrypt_c1c3c2(
                 priv_ptr,
-                &dummy_byte,
-                oversized_len,
+                oversized.as_ptr(),
+                oversized.len(),
                 pt_back.as_mut_ptr(),
                 pt_back.len(),
                 &mut pt_len,
@@ -1751,8 +1754,8 @@ fn sm2_raw_decrypt_empty_c2_oversized_and_pkcs8_iters_bounds() {
         unsafe {
             gmcrypto_sm2_decrypt_c1c2c3_legacy(
                 priv_ptr,
-                &dummy_byte,
-                oversized_len,
+                oversized.as_ptr(),
+                oversized.len(),
                 pt_back.as_mut_ptr(),
                 pt_back.len(),
                 &mut pt_len,
