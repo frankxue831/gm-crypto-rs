@@ -372,7 +372,7 @@ fn try_sign_once<R: TryCryptoRng>(
     let r = *e + x1_in_n;
 
     let r_u = r.retrieve();
-    let r_plus_k = (r + k).retrieve();
+    let mut r_plus_k = (r + k).retrieve();
     let r_zero: Choice = r_u.ct_eq(&U256::ZERO);
     let rk_zero: Choice = r_plus_k.ct_eq(&U256::ZERO);
     let bad_r = r_zero | rk_zero;
@@ -410,6 +410,7 @@ fn try_sign_once<R: TryCryptoRng>(
     // that duplicate bit-pattern falls under the documented best-effort
     // stack-zeroization posture — see `SECURITY.md`.)
     k.zeroize();
+    r_plus_k.zeroize();
     one_plus_d.zeroize();
     inv_unwrapped.zeroize();
     rd.zeroize();

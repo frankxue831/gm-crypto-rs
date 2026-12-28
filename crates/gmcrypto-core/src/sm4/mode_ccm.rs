@@ -149,22 +149,10 @@ pub fn encrypt(
     let cipher = Sm4Cipher::new(key);
     let q = 15 - nonce.len();
 
-    // Step 1: build the formatted authentication data (B0 || aad-formatted || PT-padded).
+    // Step 1 & 2: streaming CBC-MAC over (B0 || formatted AAD || padded plaintext)
+    // to obtain the raw 16-byte tag T without copying plaintext onto the heap.
     let b0 = build_b0(nonce, plaintext.len(), !aad.is_empty(), tag_len, q);
-    let mut auth = Vec::with_capacity(BLOCK_SIZE);
-    auth.extend_from_slice(&b0);
-    if !aad.is_empty() {
-        format_aad_into(&mut auth, aad);
-    }
-    let plaintext_offset = auth.len();
-    auth.extend_from_slice(plaintext);
-    while auth.len() % BLOCK_SIZE != 0 {
-        auth.push(0);
-    }
-    let _ = plaintext_offset; // documenting the layout; unused.
-
-    // Step 2: CBC-MAC chain over `auth` to obtain the raw 16-byte tag T.
-    let t = cbc_mac(&cipher, &auth);
+    let mut t = cbc_mac_message(&cipher, &b0, aad, plaintext);
 
     // Step 3: CTR encryption with A_0 = (q-1 flags) || nonce || 0_q_bytes.
     // The keystream block for counter i is SM4_E(key, A_i), where A_i
@@ -181,6 +169,8 @@ pub fn encrypt(
     for i in 0..tag_len {
         tag[i] = s0[i] ^ t[i];
     }
+    s0.zeroize();
+    t.zeroize();
 
     // CTR encryption starts at counter 1 (A_1 has trailing bytes = 1).
     let mut ct = vec![0u8; plaintext.len()];
@@ -190,6 +180,7 @@ pub fn encrypt(
     let mut output = Vec::with_capacity(ct.len() + tag_len);
     output.extend_from_slice(&ct);
     output.extend_from_slice(&tag[..tag_len]);
+    tag.zeroize();
     Some(output)
 }
 
@@ -258,18 +249,10 @@ pub(super) fn decrypt_with_cipher(
     let mut tentative_pt = vec![0u8; ct.len()];
     ccm_ctr_xor(cipher, &a0, ct, &mut tentative_pt);
 
-    // Step 2: recompute the MAC over the tentative plaintext.
+    // Step 2: recompute the MAC over the tentative plaintext directly (no
+    // unzeroized heap copy of `tentative_pt`).
     let b0 = build_b0(nonce, tentative_pt.len(), !aad.is_empty(), tag_len, q);
-    let mut auth = Vec::with_capacity(BLOCK_SIZE);
-    auth.extend_from_slice(&b0);
-    if !aad.is_empty() {
-        format_aad_into(&mut auth, aad);
-    }
-    auth.extend_from_slice(&tentative_pt);
-    while auth.len() % BLOCK_SIZE != 0 {
-        auth.push(0);
-    }
-    let t = cbc_mac(cipher, &auth);
+    let mut t = cbc_mac_message(cipher, &b0, aad, &tentative_pt);
 
     // Step 3: compute the expected tag bytes.
     let mut s0 = a0;
@@ -279,8 +262,13 @@ pub(super) fn decrypt_with_cipher(
         expected_tag[i] = s0[i] ^ t[i];
     }
 
-    // Step 4: constant-time compare against wire tag.
-    if expected_tag[..tag_len].ct_eq(wire_tag).unwrap_u8() != 1 {
+    // Step 4: constant-time compare against wire tag. Wipe MAC/keystream
+    // intermediates unconditionally before branching on the verdict.
+    let tag_ok = expected_tag[..tag_len].ct_eq(wire_tag);
+    t.zeroize();
+    s0.zeroize();
+    expected_tag.zeroize();
+    if !bool::from(tag_ok) {
         // B-3 (v0.23): wipe the unverified plaintext before dropping it.
         tentative_pt.zeroize();
         return None;
@@ -415,18 +403,81 @@ pub(super) fn format_aad_into(out: &mut Vec<u8>, aad: &[u8]) {
     }
 }
 
-/// CBC-MAC chain over `data` (must be block-aligned) under the
-/// supplied cipher. Each round: `T = SM4_E(key, T XOR data_block)`.
-fn cbc_mac(cipher: &Sm4Cipher, data: &[u8]) -> [u8; BLOCK_SIZE] {
-    debug_assert_eq!(data.len() % BLOCK_SIZE, 0);
-    let mut t = [0u8; BLOCK_SIZE];
-    let mut i = 0;
-    while i < data.len() {
-        for k in 0..BLOCK_SIZE {
-            t[k] ^= data[i + k];
+/// Streaming CBC-MAC over `B0 ‖ format(aad) ‖ pad(payload)` per RFC 3610 §2.2
+/// with zero heap allocation and no duplicate copy of `payload`.
+fn cbc_mac_message(
+    cipher: &Sm4Cipher,
+    b0: &[u8; BLOCK_SIZE],
+    aad: &[u8],
+    payload: &[u8],
+) -> [u8; BLOCK_SIZE] {
+    let mut t = *b0;
+    cipher.encrypt_block(&mut t);
+
+    if !aad.is_empty() {
+        let mut blk = [0u8; BLOCK_SIZE];
+        let mut blk_len = 0usize;
+
+        let mut absorb = |bytes: &[u8]| {
+            for &b in bytes {
+                blk[blk_len] = b;
+                blk_len += 1;
+                if blk_len == BLOCK_SIZE {
+                    for k in 0..BLOCK_SIZE {
+                        t[k] ^= blk[k];
+                    }
+                    cipher.encrypt_block(&mut t);
+                    blk_len = 0;
+                }
+            }
+        };
+
+        let alen = aad.len();
+        if alen < 0xFF00 {
+            absorb(&(alen as u16).to_be_bytes());
+        } else if alen <= 0xFFFF_FFFF {
+            let mut prefix = [0u8; 6];
+            prefix[0] = 0xFF;
+            prefix[1] = 0xFE;
+            prefix[2..6].copy_from_slice(&(alen as u32).to_be_bytes());
+            absorb(&prefix);
+        } else {
+            let mut prefix = [0u8; 10];
+            prefix[0] = 0xFF;
+            prefix[1] = 0xFF;
+            prefix[2..10].copy_from_slice(&(alen as u64).to_be_bytes());
+            absorb(&prefix);
+        }
+        absorb(aad);
+
+        if blk_len != 0 {
+            for b in &mut blk[blk_len..] {
+                *b = 0;
+            }
+            for k in 0..BLOCK_SIZE {
+                t[k] ^= blk[k];
+            }
+            cipher.encrypt_block(&mut t);
+        }
+        blk.zeroize();
+    }
+
+    // `B0` and formatted AAD are block-aligned, so `payload` starts on a fresh
+    // block boundary. XORing a partial final chunk directly into `t[..rem.len()]`
+    // is identical to zero-padding it to 16 bytes (since `x ^ 0 == x`).
+    let mut chunks = payload.chunks_exact(BLOCK_SIZE);
+    for chunk in &mut chunks {
+        for (tk, &pk) in t.iter_mut().zip(chunk) {
+            *tk ^= pk;
         }
         cipher.encrypt_block(&mut t);
-        i += BLOCK_SIZE;
+    }
+    let rem = chunks.remainder();
+    if !rem.is_empty() {
+        for (tk, &pk) in t.iter_mut().zip(rem) {
+            *tk ^= pk;
+        }
+        cipher.encrypt_block(&mut t);
     }
     t
 }
@@ -490,10 +541,12 @@ mod aead_impl {
     use aead::consts::{U4, U6, U7, U8, U9, U10, U11, U12, U13, U14, U16};
     use aead::inout::InOutBuf;
     use aead::{AeadCore, AeadInOut, Error, KeyInit, KeySizeUser, Nonce, Result, Tag, TagPosition};
-    use alloc::vec::Vec;
     use zeroize::{Zeroize, ZeroizeOnDrop};
 
-    use super::{KEY_SIZE, MAX_NONCE_LEN, MIN_NONCE_LEN, VALID_TAG_LENS, decrypt, encrypt};
+    use super::{
+        KEY_SIZE, MAX_NONCE_LEN, MIN_NONCE_LEN, Sm4Cipher, VALID_TAG_LENS, decrypt_with_cipher,
+        encrypt,
+    };
 
     const _: () = assert!(KEY_SIZE == 16, "Sm4Ccm declares KeySize = U16");
     const _: () = assert!(
@@ -616,24 +669,19 @@ mod aead_impl {
             mut buffer: InOutBuf<'_, '_, u8>,
             tag: &Tag<Self>,
         ) -> Result<()> {
-            // Rejoin ct‖tag for the inherent API. Both halves are ciphertext —
-            // public bytes — so this temporary needs no wiping.
-            let mut joined = Vec::with_capacity(buffer.len() + M::USIZE);
-            joined.extend_from_slice(buffer.get_in());
-            joined.extend_from_slice(tag.as_slice());
-
-            let mut pt = decrypt(
-                &self.key,
+            let cipher = Sm4Cipher::new(&self.key);
+            let mut pt = decrypt_with_cipher(
+                &cipher,
                 nonce.as_slice(),
                 associated_data,
-                &joined,
-                M::USIZE,
+                buffer.get_in(),
+                tag.as_slice(),
             )
             .ok_or(Error)?;
             buffer.get_out().copy_from_slice(&pt);
             // CCM decrypts before verifying, but the tentative-plaintext wipe
-            // on tag failure already lives in `decrypt`. This wipes only our
-            // transient copy of a successfully verified plaintext.
+            // on tag failure already lives in `decrypt_with_cipher`. This wipes
+            // only our transient copy of a successfully verified plaintext.
             pt.zeroize();
             Ok(())
         }

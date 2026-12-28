@@ -21,11 +21,15 @@
 //! across the entire `(key, nonce)`-reused stream.
 //!
 //! The 96-bit (12-byte) nonce length is the "canonical" GCM nonce per
-//! NIST §8.2.1 and is what most callers should use. Other lengths are
-//! also accepted (per §8.2.2; non-12-byte nonces invoke an extra
-//! GHASH round to derive `J0`) but introduce a small additional
-//! collision risk vs. the canonical 12-byte path. v0.8 W2 implements
-//! both paths for spec compliance and gmssl 3.1.1 interop.
+//! NIST §8.2.1 and is what most callers should use. Other non-empty
+//! lengths (`nonce.len() >= 1`, per NIST SP 800-38D §5.2.1.1) are also
+//! accepted (per §8.2.2; non-12-byte nonces invoke an extra GHASH round
+//! to derive `J0`) but introduce a small additional collision risk vs.
+//! the canonical 12-byte path. Empty nonces (`nonce.is_empty()`) are
+//! rejected with `None` — an empty IV produces `J0 = 0^128` and would
+//! leak the GHASH subkey `H = E_K(0^128)` directly as the tag for empty
+//! AAD and plaintext. v0.8 W2 implements both paths for spec compliance
+//! and gmssl 3.1.1 interop.
 //!
 //! # Tag length
 //!
@@ -43,6 +47,8 @@
 //! [`decrypt`] returns `Option<Vec<u8>>`. `None` covers all failure
 //! paths uniformly:
 //!
+//! - Empty nonce (`nonce.is_empty()`), invalid tag length, or
+//!   ciphertext exceeding `GCM_MAX_PT_BYTES`.
 //! - Tag mismatch.
 //!
 //! No distinguishing variants per the workspace failure-mode
@@ -147,12 +153,13 @@ impl GcmTagLen {
 /// but not encrypted. Returns `Some((ciphertext, tag))` where
 /// `ciphertext.len() == plaintext.len()` and `tag.len() == 16`.
 ///
-/// Returns `None` when `plaintext.len() > 2^36 − 32` bytes
+/// Returns `None` when `nonce` is empty (NIST SP 800-38D §5.2.1.1
+/// requires a non-empty IV) or when `plaintext.len() > 2^36 − 32` bytes
 /// (`GCM_MAX_PT_BYTES`): past that limit the 32-bit GCTR counter
 /// wraps and keystream is reused (NIST SP 800-38D §5.2.1.1). This is a
-/// length-range reject, not a failure-mode distinction; it mirrors the
-/// streaming-encryptor poison. The bound is unreachable at sane sizes
-/// (a single ~68 GB in-memory buffer).
+/// parameter-range reject, not a failure-mode distinction; it mirrors the
+/// streaming-encryptor ceiling. The plaintext bound is unreachable at
+/// sane sizes (a single ~68 GB in-memory buffer).
 ///
 /// See the module-level docstring for the nonce-uniqueness contract.
 #[must_use]
@@ -162,7 +169,7 @@ pub fn encrypt(
     aad: &[u8],
     plaintext: &[u8],
 ) -> Option<(Vec<u8>, [u8; TAG_SIZE])> {
-    if plaintext.len() as u64 > GCM_MAX_PT_BYTES {
+    if nonce.is_empty() || plaintext.len() as u64 > GCM_MAX_PT_BYTES {
         return None;
     }
     let cipher = Sm4Cipher::new(key);
@@ -172,25 +179,30 @@ pub fn encrypt(
     cipher.encrypt_block(&mut h_block);
 
     // §7.1: J0 derivation from the nonce.
-    let j0 = derive_j0(&h_block, nonce);
+    let mut j0 = derive_j0(&h_block, nonce);
 
     // §7.1 step 5: C = GCTR_K(inc32(J0), P).
     let mut ciphertext = vec![0u8; plaintext.len()];
     gctr(&cipher, &inc32(&j0), plaintext, &mut ciphertext);
 
     // §7.1 step 6: S = GHASH(H, A || 0^v || C || 0^u || [len_A]_64 || [len_C]_64).
-    let s = ghash_a_c_lens(&h_block, aad, &ciphertext);
+    let mut s = ghash_a_c_lens(&h_block, aad, &ciphertext);
 
     // §7.1 step 7: T = MSB_128(GCTR_K(J0, S)).
     let mut tag = [0u8; TAG_SIZE];
     gctr(&cipher, &j0, &s, &mut tag);
+
+    h_block.zeroize();
+    j0.zeroize();
+    s.zeroize();
 
     Some((ciphertext, tag))
 }
 
 /// Decrypt `ciphertext` under `(key, nonce)` with `aad` authenticated.
 ///
-/// Returns `Some(plaintext)` if the tag verifies, `None` otherwise.
+/// Returns `Some(plaintext)` if `nonce` is non-empty, `ciphertext.len()`
+/// is within `GCM_MAX_PT_BYTES`, and the tag verifies; `None` otherwise.
 /// CTR decryption is deferred until **after** tag verification so a
 /// failure-path plaintext is never materialized — no zeroize needed
 /// because no decrypted bytes ever exist on the `None` path.
@@ -202,7 +214,7 @@ pub fn decrypt(
     ciphertext: &[u8],
     tag: &[u8; TAG_SIZE],
 ) -> Option<Vec<u8>> {
-    if ciphertext.len() as u64 > GCM_MAX_PT_BYTES {
+    if nonce.is_empty() || ciphertext.len() as u64 > GCM_MAX_PT_BYTES {
         return None;
     }
     let cipher = Sm4Cipher::new(key);
@@ -210,17 +222,23 @@ pub fn decrypt(
     let mut h_block = [0u8; BLOCK_SIZE];
     cipher.encrypt_block(&mut h_block);
 
-    let j0 = derive_j0(&h_block, nonce);
+    let mut j0 = derive_j0(&h_block, nonce);
 
     // Recompute the expected tag *before* doing CTR decryption so we
     // can constant-time-compare and avoid emitting a partially-
     // decrypted plaintext to the caller.
-    let s = ghash_a_c_lens(&h_block, aad, ciphertext);
+    let mut s = ghash_a_c_lens(&h_block, aad, ciphertext);
     let mut expected_tag = [0u8; TAG_SIZE];
     gctr(&cipher, &j0, &s, &mut expected_tag);
 
-    // §7.2 step 5: constant-time tag compare.
-    if expected_tag.ct_eq(tag).unwrap_u8() != 1 {
+    // §7.2 step 5: constant-time tag compare. Wipe secret-derived
+    // intermediates unconditionally before branching on the verdict.
+    let tag_ok = expected_tag.ct_eq(tag);
+    h_block.zeroize();
+    s.zeroize();
+    expected_tag.zeroize();
+    if !bool::from(tag_ok) {
+        j0.zeroize();
         return None;
     }
 
@@ -229,6 +247,7 @@ pub fn decrypt(
     // plaintext buffer would need Zeroize on the failure path.)
     let mut plaintext = vec![0u8; ciphertext.len()];
     gctr(&cipher, &inc32(&j0), ciphertext, &mut plaintext);
+    j0.zeroize();
 
     Some(plaintext)
 }
@@ -241,8 +260,8 @@ pub fn decrypt(
 /// ciphertext is byte-identical to [`encrypt`]'s — only the tag
 /// length changes.
 ///
-/// Returns `None` for the same `> 2^36 − 32`-byte plaintext ceiling as
-/// [`encrypt`] (`GCM_MAX_PT_BYTES`).
+/// Returns `None` for an empty nonce or for the same `> 2^36 − 32`-byte
+/// plaintext ceiling as [`encrypt`] (`GCM_MAX_PT_BYTES`).
 #[must_use]
 pub fn encrypt_with_tag_len(
     key: &[u8; KEY_SIZE],
@@ -251,23 +270,25 @@ pub fn encrypt_with_tag_len(
     plaintext: &[u8],
     tag_len: GcmTagLen,
 ) -> Option<(Vec<u8>, Vec<u8>)> {
-    if plaintext.len() as u64 > GCM_MAX_PT_BYTES {
+    if nonce.is_empty() || plaintext.len() as u64 > GCM_MAX_PT_BYTES {
         return None;
     }
-    let (ciphertext, full_tag) = encrypt(key, nonce, aad, plaintext)?;
+    let (ciphertext, mut full_tag) = encrypt(key, nonce, aad, plaintext)?;
     let tag = full_tag[..tag_len.as_usize()].to_vec();
+    full_tag.zeroize();
     Some((ciphertext, tag))
 }
 
 /// Decrypt where the authentication tag may be shorter than 128 bits.
 ///
 /// The tag length is inferred from `tag.len()` and validated against
-/// the NIST-permitted set. `Some(plaintext)` only when the truncated
-/// recomputed tag constant-time-equals `tag`; `None` on any failure
-/// (tag mismatch, invalid tag length). Single `None` per the
-/// failure-mode invariant. As with [`decrypt`], CTR decryption is
-/// deferred until after tag verification so no failure-path plaintext
-/// is materialized.
+/// the NIST-permitted set. `Some(plaintext)` only when `nonce` is
+/// non-empty, `ciphertext.len()` is within `GCM_MAX_PT_BYTES`, and the
+/// truncated recomputed tag constant-time-equals `tag`; `None` on any
+/// failure (empty nonce, tag mismatch, invalid tag length). Single
+/// `None` per the failure-mode invariant. As with [`decrypt`], CTR
+/// decryption is deferred until after tag verification so no
+/// failure-path plaintext is materialized.
 #[must_use]
 pub fn decrypt_with_tag_len(
     key: &[u8; KEY_SIZE],
@@ -276,7 +297,7 @@ pub fn decrypt_with_tag_len(
     ciphertext: &[u8],
     tag: &[u8],
 ) -> Option<Vec<u8>> {
-    if ciphertext.len() as u64 > GCM_MAX_PT_BYTES {
+    if nonce.is_empty() || ciphertext.len() as u64 > GCM_MAX_PT_BYTES {
         return None;
     }
     let tag_len = GcmTagLen::new(tag.len())?;
@@ -285,22 +306,29 @@ pub fn decrypt_with_tag_len(
     let cipher = Sm4Cipher::new(key);
     let mut h_block = [0u8; BLOCK_SIZE];
     cipher.encrypt_block(&mut h_block);
-    let j0 = derive_j0(&h_block, nonce);
+    let mut j0 = derive_j0(&h_block, nonce);
 
-    let s = ghash_a_c_lens(&h_block, aad, ciphertext);
+    let mut s = ghash_a_c_lens(&h_block, aad, ciphertext);
     let mut expected_full = [0u8; TAG_SIZE];
     gctr(&cipher, &j0, &s, &mut expected_full);
 
     // Constant-time compare over the first `t` bytes only. `t` is a
     // public (non-secret) length, so indexing `expected_full[..t]` is
     // not a secret-dependent access; `ct_eq` keeps the byte comparison
-    // itself constant-time.
-    if expected_full[..t].ct_eq(tag).unwrap_u8() != 1 {
+    // itself constant-time. Wipe secret-derived intermediates before
+    // branching on the verdict.
+    let tag_ok = expected_full[..t].ct_eq(tag);
+    h_block.zeroize();
+    s.zeroize();
+    expected_full.zeroize();
+    if !bool::from(tag_ok) {
+        j0.zeroize();
         return None;
     }
 
     let mut plaintext = vec![0u8; ciphertext.len()];
     gctr(&cipher, &inc32(&j0), ciphertext, &mut plaintext);
+    j0.zeroize();
     Some(plaintext)
 }
 
@@ -731,6 +759,25 @@ mod tests {
         // single-shot and streaming poison agree.
         assert_eq!(GCM_MAX_PT_BYTES, (1u64 << 36) - 32);
         assert_eq!(GCM_MAX_PT_BYTES, 68_719_476_704);
+    }
+
+    #[test]
+    fn empty_nonce_rejected() {
+        // NIST SP 800-38D §5.2.1.1 forbids empty IVs: an empty nonce would
+        // derive J0 = 0^128 and expose H = E_K(0^128) as the tag for empty
+        // AAD and plaintext.
+        let cipher = Sm4Cipher::new(&KEY);
+        let mut h = [0u8; BLOCK_SIZE];
+        cipher.encrypt_block(&mut h);
+
+        assert!(encrypt(&KEY, &[], &[], &[]).is_none());
+        assert!(encrypt(&KEY, &[], b"aad", b"pt").is_none());
+        assert!(decrypt(&KEY, &[], &[], &[], &h).is_none());
+        assert!(decrypt(&KEY, &[], b"aad", b"ct", &h).is_none());
+
+        let tl = GcmTagLen::new(12).unwrap();
+        assert!(encrypt_with_tag_len(&KEY, &[], &[], &[], tl).is_none());
+        assert!(decrypt_with_tag_len(&KEY, &[], &[], &[], &h[..12]).is_none());
     }
 
     #[test]

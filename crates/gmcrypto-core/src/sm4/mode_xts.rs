@@ -347,12 +347,16 @@ fn xts_sector_in_place(
         chunk.copy_from_slice(blk);
     }
 
-    // Wipe secret-derived tweak material (the data in `blocks` is the caller's
-    // plaintext/ciphertext — already written back to `buf` — and is left as-is,
-    // matching the single-shot path).
+    // Wipe secret-derived tweak material and any scratch plaintext copy on the
+    // decrypt path.
     t.zeroize();
     for tw in tweaks.iter_mut() {
         tw.zeroize();
+    }
+    if !encrypt {
+        for blk in blocks.iter_mut() {
+            blk.zeroize();
+        }
     }
 }
 
@@ -459,6 +463,9 @@ fn xts_decrypt(c1: &Sm4Cipher, c2: &Sm4Cipher, tweak: &[u8; BLOCK_SIZE], data: &
     for blk in &blocks {
         out.extend_from_slice(blk);
     }
+    for blk in &mut blocks {
+        blk.zeroize();
+    }
 
     if rem != 0 {
         // `t` is now T_{q-1}.
@@ -486,7 +493,9 @@ fn xts_decrypt(c1: &Sm4Cipher, c2: &Sm4Cipher, tweak: &[u8; BLOCK_SIZE], data: &
         out.extend_from_slice(&cc);
         out.extend_from_slice(&pp[..rem]);
 
-        // Wipe the secret-derived CTS tweak copies.
+        // Wipe the secret-derived CTS tweak copies and scratch plaintext blocks.
+        pp.zeroize();
+        cc.zeroize();
         t_last.zeroize();
         t_steal.zeroize();
     }
