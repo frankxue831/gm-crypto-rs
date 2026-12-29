@@ -19,6 +19,30 @@ only a condensed current-release block — see its `Don't` section.
 
 ## Cycles
 
+**v1.21.1 — Hardening, standards conformance, and C ABI / SIMD soundness patch
+(1.21.1 release candidate).** Consolidates post-1.21.0 hardening across all
+three crates (`#310`–`#319` plus C GCM output-buffer pre-flight checks) with
+zero public Rust API diff (`docs/api-baseline/gmcrypto-core.txt` and
+`gmcrypto-simd.txt` unchanged), unchanged `158`-symbol C ABI (`c_smoke`
+`147 → 153` tests), `unsafe_code = "forbid"` in `gmcrypto-core`, and MSRV 1.87:
+empty SM4-GCM nonce rejection (NIST SP 800-38D §5.2.1.1) across Rust and C,
+fail-closed poisoning on C GCM encryptor ceiling overflow, retryable pre-flight
+output-buffer checks in `gmcrypto_sm4_gcm_encryptor_update`, raised TLCP
+`deprotect_cbc` multi-block padding ceiling with constant-time length check,
+streaming SM4-CCM CBC-MAC (removing heap plaintext copy), broad secret
+zeroization, PKCS#8 v2 `[1]` publicKey constant-time verification and
+`pbkdf2_iters` bounds (`1..=10_000_000`), SM2 DER and C raw ciphertext bounds
+plus heap-direct comb-table init, strict X.509 / CSR / DER / PEM / TLCP pair
+validation (duplicate extension OID rejection, canonical DER OID/boolean
+checks, `KeyUsage`/`BasicConstraints` strictness, fail-closed
+`has_unknown_critical`, TLCP key separation and single shared anchor on
+length-1 pairs), `gmcrypto-simd` `cpufeatures 0.3.2` + `neon` / little-endian
+cfg gates, `extern "C"` C++ header guards in `include/gmcrypto.h`, C example
+cleanup and zeroization, `fuzz_c_abi` v1.21 coverage, and MSRV 1.87 /
+standalone `tlcp` & `sm4-xts` CI hardening. Nightly `dudect-main.yml` passed on
+`c3066d1` (run `52454157071`, 2026-12-29), and Gate #1 passed at `6220188`
+against downstream `ca847e6` ([evidence](v1.21.1-gate1-evidence.md)).
+
 **v1.21 — C ABI parity for PKCS#10 CSRs and compressed SEC1 public keys;
 PUBLISHED 2026-11-30 as 1.21.0.** All three crates shipped from
 [`83e56dde7557448857acab312b93f223f7cf48cf`](https://github.com/frankxue831/gm-crypto-rs/commit/83e56dde7557448857acab312b93f223f7cf48cf).

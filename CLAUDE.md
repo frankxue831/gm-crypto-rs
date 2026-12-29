@@ -31,8 +31,8 @@ Release state table below and in `docs/`.
 | | |
 |---|---|
 | Live on crates.io | **`1.21.0`** — all three crates, published 2026-11-30 from `83e56dde7557448857acab312b93f223f7cf48cf`. Tag [`v1.21.0`](https://github.com/frankxue831/gm-crypto-rs/tree/v1.21.0) on `origin` has a verified ED25519 signature. Registry links and publication times: [version history](docs/version-history.md#cycles). The previous release was `1.20.0` on 2026-11-29 from `c5c5655d`. |
-| Workspace version | `1.21.0` (published). Bump all three crates and their exact sibling pins together for a publishing cycle. Assurance-only cycles keep the workspace version. |
-| Gate #1 | 1.21.0 passed on 2026-11-30 at `6722936` against downstream `4299f98`. See [the gate evidence](docs/v1.21.0-gate1-evidence.md). `docs/ECOSYSTEM.md` §8 requires a PASS before each publish. The evidence attaches to any tip where `git diff <gated-sha> <tip> --stat -- crates/ Cargo.toml` is empty. Rerun the gate if that diff shows changes. Running the gate script is ordinary agent work. |
+| Workspace version | `1.21.1` release candidate. Bump all three crates and their exact sibling pins together for a publishing cycle. Assurance-only cycles keep the workspace version. |
+| Gate #1 | 1.21.1 passed on 2026-12-29 at `6220188` against downstream `ca847e6`. See [the gate evidence](docs/v1.21.1-gate1-evidence.md). `docs/ECOSYSTEM.md` §8 requires a PASS before each publish. The evidence attaches to any tip where `git diff <gated-sha> <tip> --stat -- crates/ Cargo.toml` is empty. Rerun the gate if that diff shows changes. Running the gate script is ordinary agent work. |
 
 The maintainer controls `cargo publish` and SSH tag signing. Agents need
 **explicit delegation for each release and action**. The usual agent path
@@ -40,21 +40,22 @@ is branch + PR. The maintainer
 delegated publication for 1.11.0, 1.12.0 and 1.13.0, and both publication
 and tag signing for 1.18.0, 1.20.0 and 1.21.0.
 
-### v1.21 — C ABI parity for PKCS#10 CSRs and compressed SEC1 public keys
+### v1.21.1 — hardening, standards conformance, and C ABI / SIMD soundness patch
 
-The 1.21.0 release expands `gmcrypto-c` from `131` to `158` exported
-C ABI functions (`+16` constants, `+2` opaque handles; `c_smoke` `130 → 147`
-tests): compressed SEC1 public keys (`GMCRYPTO_SM2_SEC1_COMPRESSED_SIZE`,
-`gmcrypto_sm2_pubkey_{from,to}_sec1_compressed`), `gmcrypto_x509_csr_t` (14
-functions + 9 `GMCRYPTO_X509_KEY_USAGE_*` constants), and non-consuming
-`gmcrypto_x509_csr_builder_t` (11 functions + 6 `GMCRYPTO_X509_SUBJECT_*`
-constants, exact-ID `*_with_id`, SysRng + callback-RNG signing), plus
-`crates/gmcrypto-c/examples/x509_csr.c`, `build.rs` `src` rerun tracking,
-and pre-release hardening (#305: raw-pointer write-only C output writes across
-`gmcrypto-c`, strict DER `BIT STRING` padding validation in `KeyUsage`, and
-CSR parse-boundary + `gmcrypto_rng_callback` header contracts).
-`gmcrypto-core` and `gmcrypto-simd` public APIs, runtime dependencies, and Rust
-1.87 minimum carry forward. See `docs/v1.21-scope.md`.
+The 1.21.1 release candidate consolidates post-1.21.0 hardening across all
+three crates (`#310`–`#319` plus C GCM update pre-flight buffer checks) with
+zero public Rust API diff (`docs/api-baseline/gmcrypto-core.txt` unchanged),
+unchanged `158`-symbol C ABI (`c_smoke` `147 → 153` tests), and MSRV 1.87:
+empty SM4-GCM nonce rejection and C GCM encryptor overflow poisoning /
+retryable short-buffer pre-checks, TLCP CBC multi-block padding ceiling and
+constant-time length check, streaming SM4-CCM CBC-MAC, broad secret
+zeroization, PKCS#8 v2 `[1]` publicKey constant-time check and `pbkdf2_iters`
+bounds, SM2 DER / C raw ciphertext bounds and heap-direct comb-table init,
+strict X.509 / CSR / DER / PEM / TLCP pair validation, `gmcrypto-simd`
+`cpufeatures 0.3.2` + `neon` / little-endian cfg gates, and `extern "C"` C++
+guards in `include/gmcrypto.h`. Nightly `dudect-main.yml` passed on `c3066d1`
+(run `52454157071`, 2026-12-29) and Gate #1 passed at `6220188` against
+downstream `ca847e6`.
 
 ### v1.15 — noise-twin calibration (assurance cycle; closed 2026-11-29 as `insufficient evidence`)
 
