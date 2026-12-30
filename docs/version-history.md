@@ -19,8 +19,24 @@ only a condensed current-release block — see its `Don't` section.
 
 ## Cycles
 
-**v1.21.1 — Hardening, standards conformance, and C ABI / SIMD soundness patch
-(1.21.1 release candidate).** Consolidates post-1.21.0 hardening across all
+**v1.21.1 — Hardening, standards conformance, and C ABI / SIMD soundness patch;
+PUBLISHED 2026-12-30 as 1.21.1.** All three crates shipped from
+[`8b306cbf7723eb236030bedff55fc697610cfd44`](https://github.com/frankxue831/gm-crypto-rs/commit/8b306cbf7723eb236030bedff55fc697610cfd44).
+The SSH-signed [`v1.21.1` tag](https://github.com/frankxue831/gm-crypto-rs/tree/v1.21.1)
+points to that commit and verified with ED25519. Each published archive matched
+its crates.io checksum and recorded the same commit in `.cargo_vcs_info.json`.
+The registry records publication in simd → core → c order (UTC):
+
+| Crate | Published 2026-12-30 (UTC) |
+|---|---|
+| [`gmcrypto-simd` 1.21.1](https://crates.io/crates/gmcrypto-simd/1.21.1) | 14:32:31 |
+| [`gmcrypto-core` 1.21.1](https://crates.io/crates/gmcrypto-core/1.21.1) | 14:33:39 |
+| [`gmcrypto-c` 1.21.1](https://crates.io/crates/gmcrypto-c/1.21.1) | 14:37:31 |
+
+The release commit matches gated candidate `6220188` across `crates/` and
+`Cargo.toml`; see the [Gate #1 evidence](v1.21.1-gate1-evidence.md).
+
+Consolidates post-1.21.0 hardening across all
 three crates (`#310`–`#319` plus C GCM output-buffer pre-flight checks) with
 zero public Rust API diff (`docs/api-baseline/gmcrypto-core.txt` and
 `gmcrypto-simd.txt` unchanged), unchanged `158`-symbol C ABI (`c_smoke`
@@ -40,8 +56,7 @@ length-1 pairs), `gmcrypto-simd` `cpufeatures 0.3.2` + `neon` / little-endian
 cfg gates, `extern "C"` C++ header guards in `include/gmcrypto.h`, C example
 cleanup and zeroization, `fuzz_c_abi` v1.21 coverage, and MSRV 1.87 /
 standalone `tlcp` & `sm4-xts` CI hardening. Nightly `dudect-main.yml` passed on
-`c3066d1` (run `52454157071`, 2026-12-29), and Gate #1 passed at `6220188`
-against downstream `ca847e6` ([evidence](v1.21.1-gate1-evidence.md)).
+`c3066d1` (run `52454157071`, 2026-12-29).
 
 **v1.21 — C ABI parity for PKCS#10 CSRs and compressed SEC1 public keys;
 PUBLISHED 2026-11-30 as 1.21.0.** All three crates shipped from
