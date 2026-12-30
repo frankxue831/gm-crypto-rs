@@ -5,7 +5,7 @@ the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.21.1] - 2026-12-29
+## [1.21.1] - 2026-12-30
 
 Hardening, standards-conformance, and platform-soundness patch across all three
 crates. Public Rust APIs (`gmcrypto-core` / `gmcrypto-simd` baselines), the
