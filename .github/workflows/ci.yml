@@ -602,7 +602,7 @@ jobs:
         run: cargo build -p gmcrypto-c --features regen-header
       - name: Verify committed header is up-to-date
         run: git diff --exit-code crates/gmcrypto-c/include/gmcrypto.h
-      # The 152 c_smoke tests call the FFI functions from Rust and
+      # The 153 c_smoke tests call the FFI functions from Rust and
       # exercise API parity, buffer handling and ownership. AEAD and
       # XTS are always included in the default C build.
       - name: cargo test -p gmcrypto-c

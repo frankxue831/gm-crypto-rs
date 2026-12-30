@@ -3594,6 +3594,150 @@ fn sm4_gcm_encryptor_finalize_matches_core() {
     assert_eq!(tag12.as_slice(), &core_tag[..12]);
 }
 
+unsafe fn assert_gcm_preflight_errors(
+    enc: *mut gmcrypto_c::gmcrypto_sm4_gcm_encryptor_t,
+    chunk: &[u8],
+) {
+    let mut scratch = vec![0xA5u8; chunk.len()];
+    let mut actual = 77usize;
+    let mut short = vec![0x5Au8; chunk.len() - 1];
+    unsafe {
+        assert_eq!(
+            gmcrypto_sm4_gcm_encryptor_update(
+                enc,
+                chunk.as_ptr(),
+                chunk.len(),
+                scratch.as_mut_ptr(),
+                scratch.len(),
+                core::ptr::null_mut(),
+            ),
+            GMCRYPTO_ERR
+        );
+        assert!(scratch.iter().all(|&b| b == 0xA5));
+        assert_eq!(
+            gmcrypto_sm4_gcm_encryptor_update(
+                enc,
+                core::ptr::null(),
+                chunk.len(),
+                scratch.as_mut_ptr(),
+                scratch.len(),
+                &raw mut actual,
+            ),
+            GMCRYPTO_ERR
+        );
+        assert_eq!(actual, 77);
+        actual = 0;
+        assert_eq!(
+            gmcrypto_sm4_gcm_encryptor_update(
+                enc,
+                chunk.as_ptr(),
+                chunk.len(),
+                short.as_mut_ptr(),
+                short.len(),
+                &raw mut actual,
+            ),
+            GMCRYPTO_ERR
+        );
+        assert_eq!(actual, chunk.len());
+        assert!(short.iter().all(|&b| b == 0x5A));
+        actual = 0;
+        assert_eq!(
+            gmcrypto_sm4_gcm_encryptor_update(
+                enc,
+                chunk.as_ptr(),
+                chunk.len(),
+                core::ptr::null_mut(),
+                chunk.len(),
+                &raw mut actual,
+            ),
+            GMCRYPTO_ERR
+        );
+        assert_eq!(actual, chunk.len());
+        actual = 99;
+        assert_eq!(
+            gmcrypto_sm4_gcm_encryptor_update(
+                enc,
+                core::ptr::null(),
+                0,
+                core::ptr::null_mut(),
+                0,
+                &raw mut actual,
+            ),
+            GMCRYPTO_OK
+        );
+        assert_eq!(actual, 0);
+    }
+}
+
+#[test]
+fn sm4_gcm_encryptor_update_preflight_preserves_stream() {
+    let (key, nonce, aad) = ([0x42u8; 16], [0x01u8; 12], b"preflight aad");
+    let (c1, c2, c3) = (
+        &b"five!"[..],
+        &b"second chunk spanning block boundary cleanly"[..],
+        &b"tail"[..],
+    );
+    let full_pt = [c1, c2, c3].concat();
+    let (core_ct, core_tag) =
+        gmcrypto_core::sm4::mode_gcm::encrypt(&key, &nonce, aad, &full_pt).expect("under ceiling");
+
+    for truncated in [false, true] {
+        let enc = unsafe {
+            gmcrypto_sm4_gcm_encryptor_new(
+                key.as_ptr(),
+                nonce.as_ptr(),
+                nonce.len(),
+                aad.as_ptr(),
+                aad.len(),
+            )
+        };
+        assert!(!enc.is_null());
+
+        let mut ct = Vec::new();
+        for (idx, chunk) in [c1, c2, c3].into_iter().enumerate() {
+            if idx == 1 {
+                unsafe { assert_gcm_preflight_errors(enc, chunk) };
+            }
+            let (mut buf, mut actual) = (vec![0u8; chunk.len()], 0usize);
+            let rc = unsafe {
+                gmcrypto_sm4_gcm_encryptor_update(
+                    enc,
+                    chunk.as_ptr(),
+                    chunk.len(),
+                    buf.as_mut_ptr(),
+                    buf.len(),
+                    &raw mut actual,
+                )
+            };
+            assert_eq!((rc, actual), (GMCRYPTO_OK, chunk.len()));
+            ct.extend_from_slice(&buf);
+        }
+        assert_eq!(ct, core_ct);
+
+        if truncated {
+            let (mut tag12, mut tag_actual) = ([0u8; 12], 0usize);
+            let rc = unsafe {
+                gmcrypto_sm4_gcm_encryptor_finalize_with_tag_len(
+                    enc,
+                    12,
+                    tag12.as_mut_ptr(),
+                    tag12.len(),
+                    &raw mut tag_actual,
+                )
+            };
+            assert_eq!((rc, tag_actual), (GMCRYPTO_OK, 12));
+            assert_eq!(&tag12[..], &core_tag[..12]);
+        } else {
+            let mut tag = [0u8; 16];
+            assert_eq!(
+                unsafe { gmcrypto_sm4_gcm_encryptor_finalize(enc, tag.as_mut_ptr()) },
+                GMCRYPTO_OK
+            );
+            assert_eq!(tag, core_tag);
+        }
+    }
+}
+
 #[test]
 fn sm4_gcm_decryptor_new_then_free_is_clean() {
     let key = [0x42u8; 16];

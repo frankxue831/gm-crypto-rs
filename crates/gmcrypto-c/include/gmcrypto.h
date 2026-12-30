@@ -1098,15 +1098,23 @@ gmcrypto_sm4_gcm_encryptor_t *gmcrypto_sm4_gcm_encryptor_new(const uint8_t *key,
 
 /*
  Encrypt `pt_len` bytes of plaintext, emitting the ciphertext for
- this chunk (length == `pt_len`; GCM does not pad or buffer). The
- `out` buffer MUST be at least `pt_len` bytes; on insufficient
- capacity returns [`GMCRYPTO_ERR`] (and the required length is written
- to `*out_actual_len`), and the encryptor state is left mid-stream
- (the chunk's ciphertext is lost — size the buffer correctly).
+ this chunk (length == `pt_len`; GCM does not pad or buffer).
+
+ `out_actual_len`, `pt`, `out_capacity`, and (for nonempty output) `out`
+ are validated **before** advancing the stream. Empty updates
+ (`pt_len == 0`) on a non-poisoned encryptor accept `(NULL, 0)` and
+ `(non-null, 0)` for both `pt` and `out`, write `*out_actual_len = 0`,
+ and return [`GMCRYPTO_OK`]. On a short buffer (`out_capacity < pt_len`)
+ or null `out` with `pt_len > 0`, writes `*out_actual_len = pt_len`,
+ writes nothing to `out`, returns [`GMCRYPTO_ERR`], and leaves the
+ encryptor state intact so callers can retry with an adequately sized
+ buffer.
+
  Returns [`GMCRYPTO_ERR`] (writing `0` to `*out_actual_len`) once the
  cumulative plaintext would exceed the GCM ceiling (`2^36 − 32` bytes);
  the encryptor is poisoned and all later `_update` and `_finalize*` calls
- also return [`GMCRYPTO_ERR`].
+ also return [`GMCRYPTO_ERR`]. On a ceiling-overflow error, abort with
+ [`gmcrypto_sm4_gcm_encryptor_free`].
  */
 
 int gmcrypto_sm4_gcm_encryptor_update(gmcrypto_sm4_gcm_encryptor_t *enc,

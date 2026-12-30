@@ -5,6 +5,93 @@ the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.21.1] - 2026-12-29
+
+Hardening, standards-conformance, and platform-soundness patch across all three
+crates. Public Rust APIs (`gmcrypto-core` / `gmcrypto-simd` baselines), the
+`158`-symbol `gmcrypto-c` C ABI, `unsafe_code = "forbid"` in `gmcrypto-core`,
+and the Rust 1.87 minimum stay unchanged. Callers passing previously accepted
+malformed inputs (empty SM4-GCM nonces, out-of-range PKCS#8 `pbkdf2_iters`,
+non-canonical DER booleans/OIDs, duplicate X.509 extension OIDs, or identical
+TLCP sign/enc leaf keys) now receive the standard opaque rejection.
+
+### Fixed
+
+- **SM4-GCM empty-nonce rejection and C streaming fail-closed / retryable
+  handling** (#317, release prep):
+  - Reject empty SM4-GCM nonces per NIST SP 800-38D §5.2.1.1 in single-shot
+    `mode_gcm::{encrypt,decrypt,encrypt_with_tag_len,decrypt_with_tag_len}`
+    (`None`), `Sm4GcmEncryptor::new` (`assert!`), `Sm4GcmDecryptor::new`
+    (latched reject), and all six C ABI GCM entry points (`GMCRYPTO_ERR` /
+    `NULL`).
+  - Poison `gmcrypto_sm4_gcm_encryptor_t` on cumulative length-ceiling overflow
+    so subsequent `_update` and `_finalize*` calls fail closed (`GMCRYPTO_ERR`)
+    instead of authenticating a truncated prefix.
+  - Pre-validate `out_actual_len`, `pt`, `out_capacity`, and `out` in
+    `gmcrypto_sm4_gcm_encryptor_update` before advancing the stream, reporting
+    required length on short buffers without losing ciphertext (matching
+    `gmcrypto_sm4_ctr_cipher_update`).
+- **TLCP CBC padding bounds, SM4-CCM streaming CBC-MAC, and secret
+  zeroization** (#317):
+  - Raised TLCP `deprotect_cbc` body ceiling to `MAX_PLAINTEXT + MAC_LEN + 256`
+    for legal multi-block TLS 1.1/TLCP padding (`1..=256` bytes) with `u64`
+    padding-region bounds and constant-time `eff_len <= MAX_PLAINTEXT` folded
+    into the single validity mask.
+  - Replaced `mode_ccm`'s heap plaintext authentication copy (`auth: Vec<u8>`)
+    with streaming block-wise CBC-MAC and delegated
+    `Sm4Ccm::decrypt_inout_detached` directly to `decrypt_with_cipher`.
+  - Zeroized remaining secret-derived intermediates across SM2
+    (`sign`, `scalar_mul`, `encrypt`, `decrypt`, `key_exchange`), SM4
+    (`mode_gcm`, `mode_ccm`, `cbc_streaming`, `mode_xts`), HMAC-SM3, TLCP
+    (`key_schedule`, `record`), and `gmcrypto-c` decrypt / TLCP key-schedule
+    FFI paths.
+- **PKCS#8 v1/v2 validation, SM2 ciphertext bounds, and comb-table allocation**
+  (#316):
+  - Validated RFC 5958 v2 implicit `[1] BIT STRING publicKey` against `d·G` in
+    constant time, enforced v1/v2 trailing structure and attribute checks before
+    scalar decode, bounded `pkcs8::encrypt` `pbkdf2_iters` (`1..=10_000_000`)
+    and salt length, and wiped intermediate buffers on error.
+  - Bounded SM2 DER ciphertext plaintext length (`MAX_DER_PLAINTEXT`) and raw
+    `C1||C3||C2` / `C1||C2||C3` C ABI decrypt inputs so oversized untrusted
+    inputs return `None` / `GMCRYPTO_ERR` instead of panicking during DER
+    encoding while preserving valid legacy raw reads.
+  - Built the SM2 fixed-base comb table directly on the heap instead of through
+    a 96 KiB stack array.
+- **X.509, PKCS#10 CSR, ASN.1/DER, PEM, and TLCP pair strictness**
+  (#311, #312, #318):
+  - Enforced canonical DER OID encoding/validation and accepted RFC 7468 PEM
+    vertical-tab whitespace (#311).
+  - Enforced canonical DER `BOOLEAN` defaults, PKCS#10 attribute `SET OF` DER
+    ordering, and non-CA decoding of present TLCP leaf `BasicConstraints`
+    (#312, #318).
+  - Rejected duplicate extension OIDs in certificates and CSR
+    `extensionRequest` (RFC 5280 §4.2), empty/all-zero or `> 9`-bit `KeyUsage`,
+    `pathLenConstraint` when `cA=FALSE`, empty issuer DNs in `verify_chain`,
+    malformed critical extensions (fail-closed `has_unknown_critical`),
+    identical TLCP sign/enc leaf public keys, `keyCertSign` on TLCP leaves, and
+    mixed same-DN anchors on length-1 TLCP pairs; validated `issuerUniqueID` /
+    `subjectUniqueID` bit strings and marked `subjectAltName` critical on
+    empty-Subject CSRs (#318).
+- **`gmcrypto-simd` `aarch64` feature/endianness soundness and `cpufeatures`
+  floor** (#316):
+  - Raised `cpufeatures` minimum from `0.3.1` to `0.3.2` (requiring both
+    `HWCAP_AES` and `HWCAP_PMULL` on Linux/Android `aarch64`), gated NEON SM4
+    on `target_feature = "neon"`, and gated PMULL GHASH on
+    `target_endian = "little"`.
+- **C++ header compatibility, C examples, fuzzing, and CI/doc hygiene**
+  (#310, #313, #314, #319):
+  - Enabled `cpp_compat` (`extern "C"` guards) and `no_includes` in
+    `crates/gmcrypto-c/cbindgen.toml`, regenerated `include/gmcrypto.h`,
+    hardened C example cleanup and stack zeroization (`GMCRYPTO_ZEROIZE`),
+    clarified SM3/GCM handle ownership docs, expanded `c_smoke` (`147 → 153`
+    tests) and `fuzz_c_abi` (v1.21 compressed SEC1 & CSR coverage), and updated
+    yanked `spin 0.10.0 → 0.10.1` in `fuzz/Cargo.lock`.
+  - Enforced Rust 1.87 on both MSRV CI builds (#313), added standalone `tlcp`
+    and `sm4-xts` doc/test/clippy CI legs (#314, #319), documented wasm32 RNG
+    and TLCP feature requirements (#314), and removed the unused `crypto-bigint`
+    dev-dependency from `gmcrypto-c` (#314) and unused `cbindgen` entry from
+    `deny.toml` (#319).
+
 ## [1.21.0] - 2026-11-30
 
 The C ABI additions preserve compatibility with 1.20 (`131 → 158` exported
@@ -2939,7 +3026,8 @@ last two in a follow-up pass.
   Comb-table optimization deferred to v0.2.
 - **Variable-time-multiplier CPUs are out of scope.**
 
-[Unreleased]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.21.0...HEAD
+[Unreleased]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.21.1...HEAD
+[1.21.1]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.21.0...v1.21.1
 [1.21.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.20.0...v1.21.0
 [1.20.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/frankxue831/gm-crypto-rs/compare/v1.18.0...v1.19.0

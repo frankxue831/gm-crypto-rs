@@ -2207,15 +2207,23 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_new(
 }
 
 /// Encrypt `pt_len` bytes of plaintext, emitting the ciphertext for
-/// this chunk (length == `pt_len`; GCM does not pad or buffer). The
-/// `out` buffer MUST be at least `pt_len` bytes; on insufficient
-/// capacity returns [`GMCRYPTO_ERR`] (and the required length is written
-/// to `*out_actual_len`), and the encryptor state is left mid-stream
-/// (the chunk's ciphertext is lost — size the buffer correctly).
+/// this chunk (length == `pt_len`; GCM does not pad or buffer).
+///
+/// `out_actual_len`, `pt`, `out_capacity`, and (for nonempty output) `out`
+/// are validated **before** advancing the stream. Empty updates
+/// (`pt_len == 0`) on a non-poisoned encryptor accept `(NULL, 0)` and
+/// `(non-null, 0)` for both `pt` and `out`, write `*out_actual_len = 0`,
+/// and return [`GMCRYPTO_OK`]. On a short buffer (`out_capacity < pt_len`)
+/// or null `out` with `pt_len > 0`, writes `*out_actual_len = pt_len`,
+/// writes nothing to `out`, returns [`GMCRYPTO_ERR`], and leaves the
+/// encryptor state intact so callers can retry with an adequately sized
+/// buffer.
+///
 /// Returns [`GMCRYPTO_ERR`] (writing `0` to `*out_actual_len`) once the
 /// cumulative plaintext would exceed the GCM ceiling (`2^36 − 32` bytes);
 /// the encryptor is poisoned and all later `_update` and `_finalize*` calls
-/// also return [`GMCRYPTO_ERR`].
+/// also return [`GMCRYPTO_ERR`]. On a ceiling-overflow error, abort with
+/// [`gmcrypto_sm4_gcm_encryptor_free`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_update(
     enc: *mut gmcrypto_sm4_gcm_encryptor_t,
@@ -2226,7 +2234,7 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_update(
     out_actual_len: *mut usize,
 ) -> c_int {
     ffi_guard(|| {
-        if enc.is_null() {
+        if enc.is_null() || out_actual_len.is_null() {
             return GMCRYPTO_ERR;
         }
         let input = match unsafe { try_slice(pt, pt_len) } {
@@ -2236,15 +2244,29 @@ pub unsafe extern "C" fn gmcrypto_sm4_gcm_encryptor_update(
         // SAFETY: enc non-null per the check; caller guarantees unique
         // access for the duration of this call.
         let e = unsafe { &mut *enc };
+        if e.poisoned {
+            // SAFETY: `out_actual_len` verified non-null above.
+            unsafe { ptr::write(out_actual_len, 0) };
+            return GMCRYPTO_ERR;
+        }
+        if pt_len == 0 {
+            // SAFETY: `out_actual_len` verified non-null above.
+            unsafe { ptr::write(out_actual_len, 0) };
+            return GMCRYPTO_OK;
+        }
+        if pt_len > out_capacity || out.is_null() {
+            // SAFETY: `out_actual_len` verified non-null above.
+            unsafe { ptr::write(out_actual_len, pt_len) };
+            return GMCRYPTO_ERR;
+        }
         if let Some(ct) = e.inner.update(input) {
-            // SAFETY: out valid for out_capacity; out_actual_len valid.
+            // SAFETY: `out` verified non-null and `out_capacity >= pt_len`,
+            // and `ct.len() == pt_len`; `out_actual_len` verified non-null.
             unsafe { write_output(&ct, out, out_capacity, out_actual_len) }
         } else {
             e.poisoned = true;
-            if !out_actual_len.is_null() {
-                // SAFETY: caller-asserted valid *mut usize.
-                unsafe { ptr::write(out_actual_len, 0) };
-            }
+            // SAFETY: `out_actual_len` verified non-null above.
+            unsafe { ptr::write(out_actual_len, 0) };
             GMCRYPTO_ERR // length-ceiling overflow → poisoned
         }
     })
@@ -6702,5 +6724,100 @@ pub unsafe extern "C" fn gmcrypto_x509_csr_builder_sign_with_id_and_rng(
     match result {
         Ok(Some(p)) => p,
         _ => ptr::null_mut(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sm4_gcm_encryptor_poisoned_rejects_update_and_finalize() {
+        let key = [0x42u8; GMCRYPTO_SM4_KEY_SIZE];
+        let nonce = [0x01u8; 12];
+        let aad = b"hdr";
+
+        for truncated in [false, true] {
+            // SAFETY: key, nonce, and aad are valid initialized buffers.
+            let enc = unsafe {
+                gmcrypto_sm4_gcm_encryptor_new(
+                    key.as_ptr(),
+                    nonce.as_ptr(),
+                    nonce.len(),
+                    aad.as_ptr(),
+                    aad.len(),
+                )
+            };
+            assert!(!enc.is_null());
+            // SAFETY: `enc` is a freshly allocated, uniquely owned handle; simulate
+            // a prior length-ceiling overflow without feeding 64 GiB.
+            unsafe { (*enc).poisoned = true };
+
+            // Even empty or short-buffer updates fail closed and report 0 bytes.
+            let mut actual = 99usize;
+            // SAFETY: `enc` is valid; empty input/output pairs and `&raw mut actual` are valid.
+            assert_eq!(
+                unsafe {
+                    gmcrypto_sm4_gcm_encryptor_update(
+                        enc,
+                        ptr::null(),
+                        0,
+                        ptr::null_mut(),
+                        0,
+                        &raw mut actual,
+                    )
+                },
+                GMCRYPTO_ERR
+            );
+            assert_eq!(actual, 0);
+
+            let pt = b"more";
+            let mut short = [0xAAu8; 2];
+            actual = 99;
+            // SAFETY: `enc`, `pt`, `short`, and `&raw mut actual` are valid disjoint buffers.
+            assert_eq!(
+                unsafe {
+                    gmcrypto_sm4_gcm_encryptor_update(
+                        enc,
+                        pt.as_ptr(),
+                        pt.len(),
+                        short.as_mut_ptr(),
+                        short.len(),
+                        &raw mut actual,
+                    )
+                },
+                GMCRYPTO_ERR
+            );
+            assert_eq!(actual, 0);
+            assert_eq!(short, [0xAAu8; 2]);
+
+            if truncated {
+                let mut tag = [0xBBu8; 12];
+                let mut tag_actual = 99usize;
+                // SAFETY: `enc` is consumed here; `tag` and `&raw mut tag_actual` are valid.
+                assert_eq!(
+                    unsafe {
+                        gmcrypto_sm4_gcm_encryptor_finalize_with_tag_len(
+                            enc,
+                            12,
+                            tag.as_mut_ptr(),
+                            tag.len(),
+                            &raw mut tag_actual,
+                        )
+                    },
+                    GMCRYPTO_ERR
+                );
+                assert_eq!(tag_actual, 0);
+                assert_eq!(tag, [0xBBu8; 12]);
+            } else {
+                let mut tag = [0xCCu8; 16];
+                // SAFETY: `enc` is consumed here; `tag` is valid for 16 bytes.
+                assert_eq!(
+                    unsafe { gmcrypto_sm4_gcm_encryptor_finalize(enc, tag.as_mut_ptr()) },
+                    GMCRYPTO_ERR
+                );
+                assert_eq!(tag, [0xCCu8; 16]);
+            }
+        }
     }
 }
