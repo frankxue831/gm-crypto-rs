@@ -30,19 +30,19 @@ Release state table below and in `docs/`.
 
 | | |
 |---|---|
-| Live on crates.io | **`1.21.0`** — all three crates, published 2026-11-30 from `83e56dde7557448857acab312b93f223f7cf48cf`. Tag [`v1.21.0`](https://github.com/frankxue831/gm-crypto-rs/tree/v1.21.0) on `origin` has a verified ED25519 signature. Registry links and publication times: [version history](docs/version-history.md#cycles). The previous release was `1.20.0` on 2026-11-29 from `c5c5655d`. |
-| Workspace version | `1.21.1` release candidate. Bump all three crates and their exact sibling pins together for a publishing cycle. Assurance-only cycles keep the workspace version. |
+| Live on crates.io | **`1.21.1`** — all three crates, published 2026-12-30 from `8b306cbf7723eb236030bedff55fc697610cfd44`. Tag [`v1.21.1`](https://github.com/frankxue831/gm-crypto-rs/tree/v1.21.1) on `origin` has a verified ED25519 signature. Registry links and publication times: [version history](docs/version-history.md#cycles). The previous release was `1.21.0` on 2026-11-30 from `83e56dde`. |
+| Workspace version | `1.21.1` (published). Bump all three crates and their exact sibling pins together for a publishing cycle. Assurance-only cycles keep the workspace version. |
 | Gate #1 | 1.21.1 passed on 2026-12-29 at `6220188` against downstream `ca847e6`. See [the gate evidence](docs/v1.21.1-gate1-evidence.md). `docs/ECOSYSTEM.md` §8 requires a PASS before each publish. The evidence attaches to any tip where `git diff <gated-sha> <tip> --stat -- crates/ Cargo.toml` is empty. Rerun the gate if that diff shows changes. Running the gate script is ordinary agent work. |
 
 The maintainer controls `cargo publish` and SSH tag signing. Agents need
 **explicit delegation for each release and action**. The usual agent path
 is branch + PR. The maintainer
 delegated publication for 1.11.0, 1.12.0 and 1.13.0, and both publication
-and tag signing for 1.18.0, 1.20.0 and 1.21.0.
+and tag signing for 1.18.0, 1.20.0, 1.21.0 and 1.21.1.
 
 ### v1.21.1 — hardening, standards conformance, and C ABI / SIMD soundness patch
 
-The 1.21.1 release candidate consolidates post-1.21.0 hardening across all
+The 1.21.1 release consolidates post-1.21.0 hardening across all
 three crates (`#310`–`#319` plus C GCM update pre-flight buffer checks) with
 zero public Rust API diff (`docs/api-baseline/gmcrypto-core.txt` unchanged),
 unchanged `158`-symbol C ABI (`c_smoke` `147 → 153` tests), and MSRV 1.87:

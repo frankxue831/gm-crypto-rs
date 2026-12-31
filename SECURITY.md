@@ -28,7 +28,7 @@ published across `gmcrypto-simd`, `gmcrypto-core`, and `gmcrypto-c` together.
 
 | Version | Supported |
 |---|---|
-| `1.21.x` | Yes — published 2026-11-30 |
+| `1.21.x` | Yes — latest `1.21.1`, published 2026-12-30 |
 | `< 1.21` | No |
 
 Only the latest released minor version receives security fixes. There is no
